@@ -22,14 +22,16 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 - **虛擬膠片條** — 只渲染視窗內可見的縮圖，數千張也能流暢滾動；當前照片以 2px 純白邊框標示，底部中央膠囊手柄可折疊。
 - **隔離與復原** — 同磁碟區 `fs::rename` 搬移到 `_Rejected/`（含 sidecar，5 次重試以避開 Windows 檔案鎖），支援多層 undo stack；位於隔離目錄時會自動停用隔離動作。
 - **布林篩選表達式** — 零依賴遞迴下降解析器（`NOT > AND > OR`），星等／顏色芯片與文字表達式雙向同步，支援 `Shift` 連選與錯誤定位。
-- **雙圖同步對比（Split-View）** — `C` 以當前照片為左側基準、自動把右側推進到下一張（末尾則改用上一張），兩側共享**同一份感測器像素倍率**與歸一化平移，同尺寸照片達 1:1 像素對齊；支援同步開關、`Shift+C` 互換、分隔條「設為基準」，以及左右獨立的星等／色標與焦點面板鍵盤歸屬。
+- **雙圖同步對比（Split-View）** — `C` 以當前照片為左側基準、自動把右側推進到下一張（末尾則改用上一張），兩側共享**同一份感測器像素倍率**與歸一化平移，同尺寸照片達 1:1 像素對齊；支援同步開關、`Shift+C` 互換、分隔條「設為基準」，以及左右獨立的星等／色標與焦點面板鍵盤歸屬；中央分隔條可直接拖曳調整左右比例（15%–85%），雙擊即回復 50/50。
+- **CR3 全解析度預覽** — 除了 ~1620×1080 的 `PRVW`，還會沿著 Canon 的媒體軌道（`CCTP`／`CCDT` → `stbl` 取樣表）取出真正的全解析度 JPEG，100% 檢視就是 1:1 像素；少數機身把該軌道存成 HEIF／HDR PQ 時會自動退回 `PRVW`，不會出現黑畫面。
+- **真 RAW 感測器直方圖（按 `R` 鍵）** — 需要時才解出感測器原始馬賽克（45MP 約 0.4–1.5 秒），以線性 1024 bin 呈現三通道分布、實測高光溢出比例與「0.1% 像素觸白前還能再加多少 EV」；EV 補償滑桿全部在前端換算，拖曳即時反應、雙擊歸零。分析結果快取最近 4 張，關閉時對翻頁速度毫無影響。
 - **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
 - **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。狀態列右側常駐版本號，**點擊即可手動檢查更新**（已是最新或檢查失敗都會以提示回報）；Release 正文與更新卡片中的說明皆自動取自 `CHANGELOG.md`。
 
 ### 支援格式
 
 `ARW`、`CR2`、`CR3`、`NEF`、`DNG`、`RAF`、`TIF`（TIFF 基底容器）與 `JPG`。
-預覽抽取為自製輕量容器解析（TIFF IFD 走訪含 BigTIFF / SubIFD、CR3 ISO-BMFF `PRVW` box、RAF 表頭位移、JPEG SOF 解析），不做 RAW demosaic。
+預覽抽取為自製輕量容器解析（TIFF IFD 走訪含 BigTIFF / SubIFD、CR3 ISO-BMFF `PRVW` box 與 `CCTP`／`CCDT` 全解析度軌道、RAF 表頭位移、JPEG SOF 解析）。翻頁流程不做 RAW demosaic；只有按下 `R` 開啟感測器分析時才會解碼原始馬賽克。
 
 ### 快捷鍵
 
@@ -50,6 +52,7 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 | `H` | 展開 / 收合右側檢視面板 |
 | `J` | 高光溢出 / 陰影溢出警告 |
 | `P` | 焦點峰值（紅／綠／藍與低／中／高可切換） |
+| `R` | 真 RAW 感測器直方圖與 EV 補償（雙擊滑桿歸零） |
 | `F` | 展開 / 收合膠片條 |
 | `Z` | Fit ↔ 100%（檢視區） |
 | 滾輪 / 拖曳 / 雙擊 | 以游標為中心縮放 / 平移 / 切換 Fit 與 100% |
@@ -142,11 +145,13 @@ raw-viewer/
 - 部分 WebView2 版本的 Worker 無法讀取 `preview://`，此時直方圖會顯示錯誤（尚未實作 blob fallback）。
 - 隔離的 undo stack 僅存於記憶體，關閉程式後清空。
 - 縮圖磁碟格式為 `RVTH2`；從更早版本升級時舊快取會自動失效並重建一次。
-- 不支援 RAW demosaic、鏡頭校正或色彩管理（僅顯示容器內嵌預覽）。
+- 不做 RAW 轉檔與修圖：感測器分析只用於直方圖判讀，不會輸出經去馬賽克處理的影像，也沒有鏡頭校正或色彩管理。
 
 ### 授權
 
-本專案目前**尚未指定開源授權條款**（All rights reserved）。若需使用、修改或再散布，請先與作者聯絡以取得授權。
+本專案以 **GNU 較寬鬆通用公眾授權條款 2.1 版或更新版本（LGPL-2.1-or-later）** 釋出，完整條文請見專案根目錄的 [`LICENSE`](./LICENSE)。
+
+真 RAW 感測器分析使用了同為 LGPL-2.1 的 `rawler` 解碼引擎，因此本專案採用相容的 LGPL 授權；若你要再散布修改後的版本，請一併遵守 `rawler` 的授權要求。
 
 ---
 
@@ -166,7 +171,9 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 - **Virtual filmstrip** — only visible thumbnails are mounted, so thousands of frames scroll smoothly. The current frame gets a 2 px white border and a centred capsule handle collapses the strip.
 - **Reject and undo** — same-volume `fs::rename` into `_Rejected/` (sidecar travels along, 5 retries for Windows file locks), multi-level undo stack, and the action disables itself inside the reject folder.
 - **Boolean filter expressions** — zero-dependency recursive-descent parser (`NOT > AND > OR`) kept in sync with the rating / colour chips, with shift-range selection and error positions.
-- **Split-view comparison** — `C` locks the current photo as the left anchor and advances the right pane to the next frame (or the previous one at the end of the list). Both panes share one sensor-space magnification and a normalised pan, giving 1:1 pixel alignment for equally sized photos, plus a sync toggle, `Shift+C` swap, "set anchor" control and per-pane rating / colour labels with focus-routed keys.
+- **Split-view comparison** — `C` locks the current photo as the left anchor and advances the right pane to the next frame (or the previous one at the end of the list). Both panes share one sensor-space magnification and a normalised pan, giving 1:1 pixel alignment for equally sized photos, plus a sync toggle, `Shift+C` swap, "set anchor" control and per-pane rating / colour labels with focus-routed keys. The divider itself is draggable (15 %–85 %) and a double-click restores 50/50.
+- **CR3 full-resolution preview** — beyond the ~1620×1080 `PRVW` box the Canon media track (`CCTP` / `CCDT` → `stbl` sample table) is followed to its full-resolution JPEG, so the 100 % view is real 1:1 pixels; bodies that store HEIF / HDR PQ on that track silently fall back to `PRVW`.
+- **True RAW sensor histogram (`R`)** — decodes the sensor mosaic only when asked (0.4–1.5 s for 45 MP) and reports 1024 linear bins per channel, the measured clipping share and the "0.1 % of pixels reach white" headroom in EV. The EV compensation slider is pure frontend math, so dragging it is instant and double-click resets it; the last four analyses stay cached and normal browsing never pays for a decode.
 - **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
 - **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted. The status bar shows the running version and **clicking it checks manually**; release bodies and the update card notes come straight from `CHANGELOG.md`.
 
@@ -176,7 +183,7 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 
 ### Shortcuts
 
-Arrows / `Home` / `End` navigate · `1`–`5` rating · `0` clear rating · `6`–`9` colour labels · `` ` `` clear label · `X` / `Delete` reject · `Ctrl+Z` undo · `Esc` reset filter / leave compare · `C` toggle split-view · `Shift+C` swap panes · `O` open folder · `H` inspector · `J` clipping · `P` focus peaking · `F` filmstrip · `Z` fit ↔ 100 % · wheel / drag / double-click to zoom-pan · `Shift` + chip click for ranges.
+Arrows / `Home` / `End` navigate · `1`–`5` rating · `0` clear rating · `6`–`9` colour labels · `` ` `` clear label · `X` / `Delete` reject · `Ctrl+Z` undo · `Esc` reset filter / leave compare · `C` toggle split-view · `Shift+C` swap panes · `O` open folder · `H` inspector · `J` clipping · `P` focus peaking · `R` true RAW sensor histogram with EV compensation · `F` filmstrip · `Z` fit ↔ 100 % · wheel / drag / double-click to zoom-pan · `Shift` + chip click for ranges.
 
 ### Requirements and development
 
@@ -212,11 +219,16 @@ Because `bundle.createUpdaterArtifacts` is enabled, a local `npm run tauri build
 - On some WebView2 builds the Web Worker cannot read `preview://`; the histogram then reports an error (blob fallback not implemented yet).
 - The reject undo stack lives in memory only.
 - Thumbnail disk entries use the `RVTH2` format — older caches are invalidated and rebuilt once after upgrading.
-- No RAW demosaic, lens correction or colour management: only container-embedded previews are shown.
+- No RAW conversion or editing: the sensor analysis only feeds the histogram, no demosaiced image is produced, and there is no lens correction or colour management.
 
 ### License
 
-No open-source license has been chosen yet (all rights reserved). Please contact the author before using, modifying or redistributing this project.
+Released under the **GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)**;
+the full text lives in [`LICENSE`](./LICENSE).
+
+The on-demand sensor analysis links against the LGPL-2.1 `rawler` decoder, which is why the
+project adopted a compatible license. Redistributing a modified build means honouring
+`rawler`'s license as well.
 
 
 
