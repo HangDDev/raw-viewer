@@ -82,10 +82,13 @@ export interface PhotoLibrary {
   select: (index: number) => void;
   next: () => void;
   previous: () => void;
-  rate: (rating: number) => void;
-  label: (label: string | null) => void;
-  reject: () => void;
+  /** Rate one photo; `path` defaults to the current one (compare panes pass it). */
+  rate: (rating: number, path?: string) => void;
+  label: (label: string | null, path?: string) => void;
+  reject: (path?: string) => void;
   undo: () => void;
+  /** Loads the geometry / EXIF of one photo once (dedupe by path). */
+  ensureInfo: (path: string) => void;
 }
 
 function clampIndex(value: number, length: number): number {
@@ -120,6 +123,8 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
   const [error, setError] = useState<string | null>(null);
   const [undoDepth, setUndoDepth] = useState(0);
   const [selectRequest, setSelectRequest] = useState<string | null>(null);
+  /** Paths whose geometry has already been requested (dedupe). */
+  const infoRequests = useRef<Set<string>>(new Set());
 
   const visible = useMemo(
     () => photos.filter((photo) => evaluateFilter(filter.ast, photo)),
@@ -142,6 +147,7 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
       labelAnchor.current = undefined;
       setIndex(0);
       setInfos({});
+      infoRequests.current.clear();
 
       void rejectDepth()
         .then(setUndoDepth)
@@ -263,22 +269,29 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     setPhotos((list) => list.map((photo) => (photo.path === path ? { ...photo, ...patch } : photo)));
   }, []);
 
+  /** `path` lets the compare panes address a photo that is not the current one. */
+  const resolveTarget = useCallback(
+    (path?: string): PhotoEntry | null =>
+      path ? (photos.find((item) => item.path === path) ?? null) : (visible[index] ?? null),
+    [index, photos, visible],
+  );
+
   const rate = useCallback(
-    (rating: number) => {
-      const photo = visible[index];
+    (rating: number, path?: string) => {
+      const photo = resolveTarget(path);
       if (!photo) return;
 
-      const path = photo.path;
+      const target = photo.path;
       const clamped = Math.max(0, Math.min(5, Math.round(rating)));
       const previous = photo.rating;
 
-      patchPhoto(path, { rating: clamped });
+      patchPhoto(target, { rating: clamped });
 
-      void setRating(path, clamped)
+      void setRating(target, clamped)
         .then((meta) => {
           setPhotos((list) =>
             list.map((item) =>
-              item.path === path && item.rating === clamped
+              item.path === target && item.rating === clamped
                 ? { ...item, rating: meta.rating, label: meta.label }
                 : item,
             ),
@@ -288,28 +301,28 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           }
         })
         .catch((cause: unknown) => {
-          patchPhoto(path, { rating: previous });
+          patchPhoto(target, { rating: previous });
           notify(`星等寫入失敗：${describe(cause)}`, "error");
         });
     },
-    [filter, index, notify, patchPhoto, visible],
+    [filter, notify, patchPhoto, resolveTarget],
   );
 
   const label = useCallback(
-    (nextLabel: string | null) => {
-      const photo = visible[index];
+    (nextLabel: string | null, path?: string) => {
+      const photo = resolveTarget(path);
       if (!photo) return;
 
-      const path = photo.path;
+      const target = photo.path;
       const previous = photo.label;
 
-      patchPhoto(path, { label: nextLabel });
+      patchPhoto(target, { label: nextLabel });
 
-      void setLabel(path, nextLabel)
+      void setLabel(target, nextLabel)
         .then((meta) => {
           setPhotos((list) =>
             list.map((item) =>
-              item.path === path && item.label === nextLabel
+              item.path === target && item.label === nextLabel
                 ? { ...item, rating: meta.rating, label: meta.label }
                 : item,
             ),
@@ -319,27 +332,30 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           }
         })
         .catch((cause: unknown) => {
-          patchPhoto(path, { label: previous });
+          patchPhoto(target, { label: previous });
           notify(`顏色標籤寫入失敗：${describe(cause)}`, "error");
         });
     },
-    [filter, index, notify, patchPhoto, visible],
+    [filter, notify, patchPhoto, resolveTarget],
   );
 
-  const reject = useCallback(() => {
-    const photo = visible[index];
-    if (!photo) return;
+  const reject = useCallback(
+    (path?: string) => {
+      const photo = resolveTarget(path);
+      if (!photo) return;
 
-    void rejectPhoto(photo.path)
-      .then(() => {
-        setPhotos((list) => list.filter((item) => item.path !== photo.path));
-        setUndoDepth((depth) => depth + 1);
-        notify(`已隔離 ${photo.name}（Ctrl+Z 可復原）`);
-      })
-      .catch((cause: unknown) => {
-        notify(`無法隔離 ${photo.name}：${describe(cause)}`, "error");
-      });
-  }, [index, notify, visible]);
+      void rejectPhoto(photo.path)
+        .then(() => {
+          setPhotos((list) => list.filter((item) => item.path !== photo.path));
+          setUndoDepth((depth) => depth + 1);
+          notify(`已隔離 ${photo.name}（Ctrl+Z 可復原）`);
+        })
+        .catch((cause: unknown) => {
+          notify(`無法隔離 ${photo.name}：${describe(cause)}`, "error");
+        });
+    },
+    [notify, resolveTarget],
+  );
 
   const undo = useCallback(() => {
     void undoReject()
@@ -378,25 +394,24 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
   const active = visible[settledIndex] ?? null;
   const activePath = active?.path;
 
+  /** Loads the geometry of one photo once; failures are retried later. */
+  const ensureInfo = useCallback((path: string) => {
+    if (!path || infoRequests.current.has(path)) return;
+    infoRequests.current.add(path);
+
+    void getImageInfo(path)
+      .then((info) => setInfos((cache) => ({ ...cache, [path]: info })))
+      .catch(() => {
+        // Forget the failure so a later attempt can retry.
+        infoRequests.current.delete(path);
+      });
+  }, []);
+
   // Fetch image geometry lazily and remember it for the rest of the session.
   useEffect(() => {
-    if (!activePath || infos[activePath]) return undefined;
-
-    let cancelled = false;
-    getImageInfo(activePath)
-      .then((info) => {
-        if (!cancelled) {
-          setInfos((cache) => ({ ...cache, [activePath]: info }));
-        }
-      })
-      .catch(() => {
-        /* unreadable preview: the viewer shows the failure instead */
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activePath, infos]);
+    if (!activePath) return;
+    ensureInfo(activePath);
+  }, [activePath, ensureInfo]);
 
   return {
     folder,
@@ -424,5 +439,6 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     label,
     reject,
     undo,
+    ensureInfo,
   };
 }

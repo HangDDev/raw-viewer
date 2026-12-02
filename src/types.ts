@@ -1,3 +1,5 @@
+export type CompareSide = "left" | "right";
+
 export interface PhotoEntry {
   /** Absolute path of the image file. */
   path: string;

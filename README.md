@@ -17,10 +17,12 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 - **雙級渲染（fast / full）** — 內嵌預覽 ≥ 目標長邊時直接取用，否則以 `fast_image_resize` 降採樣（開發模式下 61MP 約 52ms）。快速層永遠先畫，原圖在背景升級後才替換；縮放座標以感測器像素為基準，換層時畫面不會位移。
 - **RVTH2 磁碟快取** — 記憶體（100 筆 / 32MB）+ 磁碟 LRU（512MB）雙層，快取檔以 42 bytes 表頭記錄方向、感測器尺寸、EXIF 拍攝參數與 JPEG 本體；縮圖以單一 binary IPC frame 批次回傳（`[u32 jsonLen][json][jpegs…]`），避開 WebView 的連線數上限。
 - **無損 XMP 寫入** — 以 `roxmltree` 取得節點位元組區間後做 byte-splice，保留 `crs:`、`dc:subject`、未知命名空間、`xpacket` 與 padding；解析失敗即拒絕寫入，寫入採原子改名。
-- **高光 / 陰影溢出警告** — `J` 開啟疊加遮罩（與照片共用同一個 CSS transform，縮放平移零位移誤差），側欄直方圖同時顯示高光溢出／陰影溢出百分比。
+- **高光 / 陰影溢出警告** — `J` 開啟疊加遮罩（與照片共用同一個 CSS transform，縮放平移零位移誤差）。判定分級：三通道同時 ≥253 為純白死白（高亮品紅）、雙通道偏色（黃／品紅／青）、**單通道 ≥253 也獨立標記**（紅橙／黃綠／亮藍），三通道 ≤2 為死黑；側欄直方圖同時顯示高光溢出、陰影溢出與任一通道溢出百分比。
+- **焦點峰值（Focus Peaking）** — `P` 以 Sobel 邊緣偵測高亮合焦區域，紅／綠／藍三色與低／中／高靈敏度即時切換（`45 / 80 / 130` 梯度門檻），取樣長邊 2048px、僅在 Worker 內運算。
 - **虛擬膠片條** — 只渲染視窗內可見的縮圖，數千張也能流暢滾動；當前照片以 2px 純白邊框標示，底部中央膠囊手柄可折疊。
 - **隔離與復原** — 同磁碟區 `fs::rename` 搬移到 `_Rejected/`（含 sidecar，5 次重試以避開 Windows 檔案鎖），支援多層 undo stack；位於隔離目錄時會自動停用隔離動作。
 - **布林篩選表達式** — 零依賴遞迴下降解析器（`NOT > AND > OR`），星等／顏色芯片與文字表達式雙向同步，支援 `Shift` 連選與錯誤定位。
+- **雙圖同步對比（Split-View）** — `C` 以當前照片為左側基準、自動把右側推進到下一張（末尾則改用上一張），兩側共享**同一份感測器像素倍率**與歸一化平移，同尺寸照片達 1:1 像素對齊；支援同步開關、`Shift+C` 互換、分隔條「設為基準」，以及左右獨立的星等／色標與焦點面板鍵盤歸屬。
 - **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
 - **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。
 
@@ -41,10 +43,13 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 | `` ` `` | 清除顏色標籤 |
 | `X` / `Delete` / `Backspace` | 隔離目前照片到 `_Rejected/` |
 | `Ctrl` + `Z` | 復原上一次隔離 |
-| `Esc` | 重設篩選（更新卡片顯示時為關閉卡片） |
+| `Esc` | 重設篩選（更新卡片顯示時為關閉卡片；對比模式中為退出對比） |
+| `C` | 開啟 / 關閉雙圖同步對比 |
+| `Shift` + `C` | 對比模式中互換左右基準圖 |
 | `O` | 開啟資料夾 |
 | `H` | 展開 / 收合右側檢視面板 |
 | `J` | 高光溢出 / 陰影溢出警告 |
+| `P` | 焦點峰值（紅／綠／藍與低／中／高可切換） |
 | `F` | 展開 / 收合膠片條 |
 | `Z` | Fit ↔ 100%（檢視區） |
 | 滾輪 / 拖曳 / 雙擊 | 以游標為中心縮放 / 平移 / 切換 Fit 與 100% |
@@ -156,10 +161,12 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 - **Two-tier rendering** — reuse an embedded preview when it is large enough, otherwise downsample with `fast_image_resize` (~52 ms for 61 MP in dev builds). The fast tier paints immediately and is upgraded in the background; zoom is expressed in sensor pixels, so a tier swap never moves the picture.
 - **RVTH2 disk cache** — RAM (100 entries / 32 MB) plus a 512 MB on-disk LRU. A 42-byte header stores orientation, sensor size, EXIF shooting data and the JPEG payload; thumbnails travel as one binary IPC frame (`[u32 jsonLen][json][jpegs…]`) to bypass the WebView connection limit.
 - **Lossless XMP writes** — `roxmltree` yields byte ranges that are spliced in place, preserving `crs:`, `dc:subject`, unknown namespaces, the `xpacket` wrapper and padding. A parse failure refuses the write; writes are atomic renames.
-- **Highlight / shadow clipping warning** — `J` toggles an overlay that shares the photo's CSS transform (zoom and pan stay pixel-aligned) while the sidebar reports clipping percentages.
+- **Highlight / shadow clipping warning** — `J` toggles an overlay that shares the photo's CSS transform (zoom and pan stay pixel-aligned). Pure white (all channels ≥ 253), two channel mixes (yellow / magenta / cyan) and **single channel highlights** each get their own colour, crushed shadows stay blue, and the sidebar reports all three percentages.
+- **Focus peaking** — `P` lights up in-focus detail with a Sobel edge pass; red / green / blue and low / medium / high sensitivity switch instantly (thresholds `130 / 80 / 45`), sampled at a 2048 px long edge inside the worker.
 - **Virtual filmstrip** — only visible thumbnails are mounted, so thousands of frames scroll smoothly. The current frame gets a 2 px white border and a centred capsule handle collapses the strip.
 - **Reject and undo** — same-volume `fs::rename` into `_Rejected/` (sidecar travels along, 5 retries for Windows file locks), multi-level undo stack, and the action disables itself inside the reject folder.
 - **Boolean filter expressions** — zero-dependency recursive-descent parser (`NOT > AND > OR`) kept in sync with the rating / colour chips, with shift-range selection and error positions.
+- **Split-view comparison** — `C` locks the current photo as the left anchor and advances the right pane to the next frame (or the previous one at the end of the list). Both panes share one sensor-space magnification and a normalised pan, giving 1:1 pixel alignment for equally sized photos, plus a sync toggle, `Shift+C` swap, "set anchor" control and per-pane rating / colour labels with focus-routed keys.
 - **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
 - **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted.
 
@@ -169,7 +176,7 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 
 ### Shortcuts
 
-Arrows / `Home` / `End` navigate · `1`–`5` rating · `0` clear rating · `6`–`9` colour labels · `` ` `` clear label · `X` / `Delete` reject · `Ctrl+Z` undo · `Esc` reset filter · `O` open folder · `H` inspector · `J` clipping · `F` filmstrip · `Z` fit ↔ 100 % · wheel / drag / double-click to zoom-pan · `Shift` + chip click for ranges.
+Arrows / `Home` / `End` navigate · `1`–`5` rating · `0` clear rating · `6`–`9` colour labels · `` ` `` clear label · `X` / `Delete` reject · `Ctrl+Z` undo · `Esc` reset filter / leave compare · `C` toggle split-view · `Shift+C` swap panes · `O` open folder · `H` inspector · `J` clipping · `P` focus peaking · `F` filmstrip · `Z` fit ↔ 100 % · wheel / drag / double-click to zoom-pan · `Shift` + chip click for ranges.
 
 ### Requirements and development
 

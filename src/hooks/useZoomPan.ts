@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 
+import { effectiveSize, toScreen, toSnapshot } from "../zoomSync";
+import type { PaneGeometry, ScreenTransform, ZoomSnapshot } from "../zoomSync";
+
 export type ZoomMode = "fit" | "actual" | "free";
 
 /** EXIF orientation mapped onto a CSS transform pipeline. */
@@ -11,6 +14,40 @@ export interface Orientation {
   mirrorY: 1 | -1;
 }
 
+/** EXIF orientation value (1 - 8) mapped to a CSS transform pipeline. */
+export function orientationFromExif(value: number | undefined): Orientation {
+  switch (value) {
+    case 2:
+      return { rotation: 0, mirrorX: -1, mirrorY: 1 };
+    case 3:
+      return { rotation: 180, mirrorX: 1, mirrorY: 1 };
+    case 4:
+      return { rotation: 0, mirrorX: 1, mirrorY: -1 };
+    case 5:
+      return { rotation: 90, mirrorX: -1, mirrorY: 1 };
+    case 6:
+      return { rotation: 90, mirrorX: 1, mirrorY: 1 };
+    case 7:
+      return { rotation: -90, mirrorX: 1, mirrorY: -1 };
+    case 8:
+      return { rotation: -90, mirrorX: 1, mirrorY: 1 };
+    default:
+      return { rotation: 0, mirrorX: 1, mirrorY: 1 };
+  }
+}
+
+/**
+ * A view store two panes can share (split-view comparison).
+ *
+ * Both panes project the same snapshot into their own geometry, so a wheel
+ * zoom, a drag or `Z` on either side updates both immediately - no mirroring
+ * effects, therefore no feedback loops.
+ */
+export interface ZoomController {
+  snapshot: ZoomSnapshot;
+  setSnapshot: (updater: ZoomSnapshot | ((current: ZoomSnapshot) => ZoomSnapshot)) => void;
+}
+
 interface UseZoomPanOptions {
   /** Natural size of the image that is currently rendered (preview or full). */
   displayWidth: number;
@@ -19,9 +56,13 @@ interface UseZoomPanOptions {
   referenceWidth: number;
   referenceHeight: number;
   orientation: Orientation;
-  /** Changing this key resets the view back to "fit". */
+  /** Changing this key resets the view back to "fit" (ignored while shared). */
   resetKey: string;
   viewportRef: RefObject<HTMLDivElement | null>;
+  /** Compare mode: read and write this store instead of the local state. */
+  shared?: ZoomController;
+  /** Compare mode: common fit scale so "fit" means the same on both sides. */
+  fitScaleOverride?: number;
 }
 
 export interface ZoomPan {
@@ -52,6 +93,10 @@ function clamp(value: number, min: number, max: number): number {
  * i.e. screen = t + s * R(r) * M * p for an image point p (relative to the
  * centre). Wheel zoom solves the inverse so the pixel under the cursor stays
  * under the cursor, which also works for rotated and mirrored images.
+ *
+ * Without `shared` every value lives in this hook (single view). With `shared`
+ * the transform and the mode are projected from / written to the shared store,
+ * which is what keeps the two panes of the compare view in lockstep.
  */
 export function useZoomPan({
   displayWidth,
@@ -61,18 +106,38 @@ export function useZoomPan({
   orientation,
   resetKey,
   viewportRef,
+  shared,
+  fitScaleOverride,
 }: UseZoomPanOptions): ZoomPan {
   const { rotation, mirrorX, mirrorY } = orientation;
 
-  const [mode, setMode] = useState<ZoomMode>("fit");
-  const [transform, setTransform] = useState({ scale: 1, x: 0, y: 0 });
+  const geometry = useMemo<PaneGeometry>(
+    () => ({ referenceWidth, referenceHeight, rotation, mirrorX, mirrorY }),
+    [mirrorX, mirrorY, referenceHeight, referenceWidth, rotation],
+  );
+
+  const geometryRef = useRef(geometry);
+  const controllerRef = useRef(shared);
+
+  useLayoutEffect(() => {
+    geometryRef.current = geometry;
+    controllerRef.current = shared;
+  }, [geometry, shared]);
+
+  const [local, setLocal] = useState<{ transform: ScreenTransform; mode: ZoomMode }>({
+    transform: { scale: 1, x: 0, y: 0 },
+    mode: "fit",
+  });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
-  // Rotated images swap their on-screen footprint.
-  const swapped = ((rotation % 180) + 180) % 180 !== 0;
-  const effectiveWidth = swapped ? referenceHeight : referenceWidth;
-  const effectiveHeight = swapped ? referenceWidth : referenceHeight;
+  // A shared snapshot is projected into this pane once per change.
+  const sharedTransform = useMemo(
+    () => (shared ? toScreen(shared.snapshot, geometry) : null),
+    [geometry, shared],
+  );
+  const transform = sharedTransform ?? local.transform;
+  const mode: ZoomMode = shared ? shared.snapshot.mode : local.mode;
 
   // `scale` is always expressed in sensor pixels; a smaller preview has to be
   // scaled up by the ratio so swapping tiers never moves the picture.
@@ -101,28 +166,58 @@ export function useZoomPan({
     return () => observer.disconnect();
   }, [viewportRef]);
 
-  const fitScale = useMemo(() => {
-    if (effectiveWidth <= 0 || effectiveHeight <= 0 || viewport.width <= 0 || viewport.height <= 0) {
-      return 1;
-    }
-    return Math.min(viewport.width / effectiveWidth, viewport.height / effectiveHeight);
-  }, [effectiveHeight, effectiveWidth, viewport.height, viewport.width]);
+  const measuredFit = useMemo(() => {
+    const { width, height } = effectiveSize(geometry);
+    if (width <= 0 || height <= 0 || viewport.width <= 0 || viewport.height <= 0) return 1;
+    return Math.min(viewport.width / width, viewport.height / height);
+  }, [geometry, viewport.height, viewport.width]);
 
+  const fitScale = fitScaleOverride ?? measuredFit;
   const minScale = Math.max(MIN_SCALE, fitScale * 0.25);
 
-  // A new photo always starts fitted to the window.
+  /**
+   * Single write path for both stores: every gesture resolves the new screen
+   * transform *and* the new mode in one update, so the shared snapshot can
+   * never observe a half applied change.
+   */
+  const updateView = useCallback(
+    (
+      compute: (
+        current: ScreenTransform,
+        currentMode: ZoomMode,
+      ) => { transform: ScreenTransform; mode: ZoomMode } | null,
+    ) => {
+      const controller = controllerRef.current;
+      if (controller) {
+        controller.setSnapshot((current) => {
+          const paneGeometry = geometryRef.current;
+          const result = compute(toScreen(current, paneGeometry), current.mode);
+          if (!result) return current;
+          return { ...toSnapshot(result.transform, paneGeometry, result.mode), mode: result.mode };
+        });
+        return;
+      }
+
+      setLocal((current) => compute(current.transform, current.mode) ?? current);
+    },
+    [],
+  );
+
+  // A new photo always starts fitted to the window (compare mode passes a
+  // stable key so navigating the right pane never resets the shared view).
   useEffect(() => {
-    setMode("fit");
-  }, [resetKey]);
+    if (controllerRef.current) return;
+    updateView((current) => ({ transform: current, mode: "fit" }));
+  }, [resetKey, updateView]);
 
   // "fit" and "actual" are derived states: re-apply them when the layout changes.
   useEffect(() => {
     if (mode === "fit") {
-      setTransform({ scale: fitScale, x: 0, y: 0 });
+      updateView(() => ({ transform: { scale: fitScale, x: 0, y: 0 }, mode: "fit" }));
     } else if (mode === "actual") {
-      setTransform({ scale: 1, x: 0, y: 0 });
+      updateView(() => ({ transform: { scale: 1, x: 0, y: 0 }, mode: "actual" }));
     }
-  }, [fitScale, mode, resetKey]);
+  }, [fitScale, mode, resetKey, updateView]);
 
   const applyScaleAt = useCallback(
     (resolveScale: (currentScale: number) => number, clientX: number, clientY: number) => {
@@ -137,10 +232,9 @@ export function useZoomPan({
       const cos = Math.cos(radians);
       const sin = Math.sin(radians);
 
-      setMode("free");
-      setTransform((current: { scale: number; x: number; y: number }) => {
+      updateView((current) => {
         const scale = clamp(resolveScale(current.scale), minScale, MAX_SCALE);
-        if (Math.abs(scale - current.scale) < 1e-6) return current;
+        if (Math.abs(scale - current.scale) < 1e-6) return null;
 
         // p = M * R(-rotation) * (screen - t) / scale
         const dx = screenX - current.x;
@@ -153,23 +247,33 @@ export function useZoomPan({
         const mirroredY = imageY * mirrorY * scale;
 
         return {
-          scale,
-          x: screenX - (mirroredX * cos - mirroredY * sin),
-          y: screenY - (mirroredX * sin + mirroredY * cos),
+          transform: {
+            scale,
+            x: screenX - (mirroredX * cos - mirroredY * sin),
+            y: screenY - (mirroredX * sin + mirroredY * cos),
+          },
+          mode: "free",
         };
       });
     },
-    [mirrorX, mirrorY, minScale, rotation, viewportRef],
+    [mirrorX, mirrorY, minScale, rotation, updateView, viewportRef],
   );
 
   const toggleZoom = useCallback(() => {
-    setMode((current) => {
-      if (current === "fit") return "actual";
-      if (current === "actual") return "fit";
-      // Coming from a free zoom level: snap to 100% unless we are already there.
-      return Math.abs(transform.scale - 1) < 0.01 ? "fit" : "actual";
+    updateView((current, currentMode) => {
+      const next: ZoomMode =
+        currentMode === "fit"
+          ? "actual"
+          : currentMode === "actual"
+            ? "fit"
+            : // Coming from a free zoom level: snap to 100% unless we are already there.
+              Math.abs(current.scale - 1) < 0.01
+              ? "fit"
+              : "actual";
+
+      return { transform: current, mode: next };
     });
-  }, [transform.scale]);
+  }, [updateView]);
 
   // Pointer handlers need the latest translation without re-binding every frame.
   const transformRef = useRef(transform);
@@ -177,9 +281,13 @@ export function useZoomPan({
     transformRef.current = transform;
   }, [transform]);
 
-  const panRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(
-    null,
-  );
+  const panRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
 
   const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -195,22 +303,23 @@ export function useZoomPan({
     setIsPanning(true);
   }, []);
 
-  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const pan = panRef.current;
-    if (!pan || pan.pointerId !== event.pointerId) return;
+  const handlePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pan = panRef.current;
+      if (!pan || pan.pointerId !== event.pointerId) return;
 
-    const deltaX = event.clientX - pan.startX;
-    const deltaY = event.clientY - pan.startY;
-    if (deltaX === 0 && deltaY === 0) return;
+      const deltaX = event.clientX - pan.startX;
+      const deltaY = event.clientY - pan.startY;
+      if (deltaX === 0 && deltaY === 0) return;
 
-    // Only a real drag leaves the derived "fit" / "actual" modes.
-    setMode((current) => (current === "free" ? current : "free"));
-    setTransform((current: { scale: number; x: number; y: number }) => ({
-      scale: current.scale,
-      x: pan.originX + deltaX,
-      y: pan.originY + deltaY,
-    }));
-  }, []);
+      // Only a real drag leaves the derived "fit" / "actual" modes.
+      updateView((current) => ({
+        transform: { scale: current.scale, x: pan.originX + deltaX, y: pan.originY + deltaY },
+        mode: "free",
+      }));
+    },
+    [updateView],
+  );
 
   const handlePointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!panRef.current) return;
@@ -267,3 +376,5 @@ export function useZoomPan({
     handleDoubleClick,
   };
 }
+
+

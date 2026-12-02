@@ -69,6 +69,7 @@ body {
 
 .toolbar__folder {
   flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -138,6 +139,58 @@ body {
 
 .toggle--solid:disabled:hover {
   background-color: var(--chrome-strong);
+  color: var(--text);
+}
+
+/* ---------- focus peaking micro controls ---------- */
+
+/* Only rendered while peaking is on, right next to its toggle. */
+.peaking-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+}
+
+.peaking-swatch {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.peaking-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.peaking-swatch.is-active {
+  border-color: #f3f4f6;
+  box-shadow: 0 0 0 1px rgba(243, 244, 246, 0.45);
+}
+
+.peaking-level {
+  appearance: none;
+  min-width: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.peaking-level:hover {
+  border-color: var(--active-border);
+  background-color: #2a2a2c;
   color: var(--text);
 }
 
@@ -245,14 +298,24 @@ body {
 /* The clipping mask lives in the same transformed stage as the photo, so it
    inherits the exact GPU transform: zoom and pan need no JavaScript and can
    never drift out of alignment. */
-.viewer__clipping {
+/* Analysis overlays (clipping + peaking) live in the same transformed stage as
+   the photo, so they inherit its exact GPU transform. */
+.viewer__mask {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
   pointer-events: none;
+}
+
+.viewer__clipping {
   animation: clipping-blink 1.2s ease-in-out infinite;
+}
+
+/* Peaking must stay steady: blinking edges are unreadable for manual focus. */
+.viewer__peaking {
+  opacity: 0.95;
 }
 
 @keyframes clipping-blink {
@@ -809,6 +872,17 @@ body {
   color: var(--text-dim);
 }
 
+/* Second row: the new "any channel" percentage. */
+.histogram__stats--secondary {
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+
+.histogram__single {
+  color: var(--text-dim);
+}
+
 .histogram__error {
   margin: 6px 0 0;
   color: #e0a34f;
@@ -1141,5 +1215,154 @@ body {
 .update-prompt__actions .button--primary:hover {
   border-color: #7b808a;
   background-color: #545861;
+}
+
+/* ---------- compare view ---------- */
+
+.compare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background-color: var(--background);
+}
+
+.compare__pane {
+  position: relative;
+  flex: 1 1 50%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Extremely restrained focus indicator: an inset hairline, no coloured glow. */
+.compare__pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0 transparent;
+  transition: box-shadow 0.12s ease;
+}
+
+.compare__pane.is-focused::after {
+  box-shadow: inset 0 0 0 1px rgba(243, 244, 246, 0.28);
+}
+
+.compare__divider {
+  position: relative;
+  flex: 0 0 1px;
+  background-color: var(--border);
+}
+
+.compare__controls {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background-color: rgba(20, 20, 22, 0.82);
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(6px);
+}
+
+.compare__control {
+  appearance: none;
+  min-width: 44px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.compare__control:hover {
+  color: var(--text);
+  background-color: #2a2a2c;
+}
+
+.compare__control.is-on {
+  border-color: var(--active-border);
+  background-color: var(--active-bg);
+  color: var(--active-text);
+}
+
+/* ---------- compare pane HUD ---------- */
+
+.compare-hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background-color: rgba(20, 20, 22, 0.82);
+  pointer-events: none;
+}
+
+.compare-hud__head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.compare-hud__tag {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--active-border);
+  border-radius: 3px;
+  background-color: var(--active-bg);
+  color: var(--active-text);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.compare-hud__tag--right {
+  border-color: var(--border);
+  background-color: transparent;
+  color: var(--text-dim);
+}
+
+.compare-hud__name {
+  overflow: hidden;
+  color: #f3f4f6;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-hud__params {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-marks {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background-color: rgba(20, 20, 22, 0.82);
 }
 
