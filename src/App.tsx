@@ -11,6 +11,8 @@ import { ExifCard } from "./components/ExifCard";
 import { FilterBar } from "./components/FilterBar";
 import { HistogramPanel } from "./components/HistogramPanel";
 import { RatingStars } from "./components/RatingStars";
+import { SendToEditorButton } from "./components/SendToEditorButton";
+import { ShortcutModal } from "./components/ShortcutModal";
 import { StatusBar } from "./components/StatusBar";
 import { ToastStack } from "./components/Toast";
 import { UpdatePrompt } from "./components/UpdatePrompt";
@@ -21,6 +23,7 @@ import { useRawSensorAnalysis } from "./hooks/useRawSensorAnalysis";
 import { useCompareMode } from "./hooks/useCompareMode";
 import { usePhotoLibrary } from "./hooks/usePhotoLibrary";
 import { usePreloader } from "./hooks/usePreloader";
+import { useSendToEditor } from "./hooks/useSendToEditor";
 import { useToasts } from "./hooks/useToasts";
 import { useUpdater } from "./hooks/useUpdater";
 import { useViewToggles } from "./hooks/useViewToggles";
@@ -95,6 +98,7 @@ function App() {
     reject,
     undo,
     ensureInfo,
+    flushMarks,
   } = usePhotoLibrary(push);
 
   const {
@@ -146,11 +150,18 @@ function App() {
   // On-demand sensor analysis: nothing is decoded until the panel is on (R).
   const rawSensor = useRawSensorAnalysis(focusedPhoto?.path ?? null);
 
+  // One-click hand-off to Lightroom / Photoshop: detection, memory, sending.
+  const sendToEditor = useSendToEditor({ photos: visible, notify: push, flushMarks });
+
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
   const [analysis, setAnalysis] = useState<{ state: AnalysisState; tier: RenderTier } | null>(null);
 
   const handleAnalysis = useCallback((state: AnalysisState, tier: RenderTier) => {
     setAnalysis({ state, tier });
   }, []);
+
+  const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
 
   const [viewer, setViewer] = useState<ViewerState>({ percent: 100, mode: "fit", tier: "fast" });
   const [thumbsVersion, setThumbsVersion] = useState(0);
@@ -224,6 +235,15 @@ function App() {
         return;
       }
 
+      // The cheat sheet is modal too: `?` and `Esc` close it, nothing else runs.
+      if (shortcutsOpen) {
+        if (event.key === "?" || event.code === "Escape") {
+          event.preventDefault();
+          setShortcutsOpen(false);
+        }
+        return;
+      }
+
       const withCommand = event.metaKey || event.ctrlKey;
       if (withCommand) {
         if (event.code === "KeyZ") {
@@ -233,6 +253,13 @@ function App() {
         return;
       }
       if (event.altKey) return;
+
+      // `?` arrives as Shift+Slash on US layouts; `event.key` covers the rest.
+      if (event.key === "?" || (event.shiftKey && event.code === "Slash")) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
 
       // Digits work on any layout and on the numeric keypad.
       const digit = /^(?:Digit|Numpad)([0-9])$/.exec(event.code);
@@ -293,6 +320,11 @@ function App() {
           event.preventDefault();
           toggleInspector();
           break;
+        case "KeyI":
+          // Alias for the sidebar, matching the cheat sheet.
+          event.preventDefault();
+          toggleInspector();
+          break;
         case "KeyJ":
           event.preventDefault();
           toggleClipping();
@@ -339,6 +371,7 @@ function App() {
     reject,
     resetFilter,
     select,
+    shortcutsOpen,
     toggleClipping,
     toggleFilmstrip,
     toggleInspector,
@@ -448,6 +481,18 @@ function App() {
         >
           雙圖對比 (C)
         </button>
+        <SendToEditorButton
+          editors={sendToEditor.editors}
+          choice={sendToEditor.choice}
+          scope={sendToEditor.scope}
+          keepers={sendToEditor.keepers}
+          busy={sendToEditor.busy}
+          disabled={visible.length === 0}
+          onSend={() => void sendToEditor.send(focusedPhoto?.path ?? null, focusedPhoto?.name ?? null)}
+          onChoose={sendToEditor.choose}
+          onScope={sendToEditor.setScope}
+          onPickCustom={() => void sendToEditor.pickCustom()}
+        />
       </header>
 
       {photos.length > 0 ? (
@@ -576,6 +621,7 @@ function App() {
         appVersion={updater.currentVersion}
         checkingUpdate={updater.checking}
         onCheckUpdate={updater.checkNow}
+        onShowShortcuts={showShortcuts}
       />
 
       {updater.update ? (
@@ -589,6 +635,8 @@ function App() {
           onDismiss={updater.dismiss}
         />
       ) : null}
+
+      <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <ToastStack toasts={toasts} />
     </div>

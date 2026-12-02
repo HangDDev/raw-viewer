@@ -1301,6 +1301,301 @@ body {
   margin: 0;
   color: #e0a34f;
   font-size: 11.5px;
+
+/* ---------- send to editor ---------- */
+
+.send {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+}
+
+.send__main,
+.send__caret {
+  appearance: none;
+  border: 1px solid var(--border);
+  background-color: var(--chrome-strong);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.send__main {
+  padding: 3px 10px;
+  border-radius: 4px 0 0 4px;
+}
+
+.send__caret {
+  padding: 3px 7px;
+  border-left: 0;
+  border-radius: 0 4px 4px 0;
+  color: var(--text-dim);
+  line-height: 1.2;
+}
+
+.send__main:hover,
+.send__caret:hover {
+  background-color: #3a3a3d;
+  color: #ffffff;
+}
+
+.send__main:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.send__main:disabled:hover {
+  background-color: var(--chrome-strong);
+  color: var(--text);
+}
+
+/* Dropdown: graphite glass, anchored to the right edge of the toolbar. */
+.send-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 232px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: rgba(24, 24, 26, 0.96);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+}
+
+.send-menu__label {
+  margin: 2px 0 4px;
+  padding: 0 6px;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.send-menu__item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.send-menu__item:hover {
+  background-color: #2f2f32;
+}
+
+.send-menu__item.is-active {
+  background-color: var(--active-bg);
+  color: var(--active-text);
+}
+
+.send-menu__item.is-active::after {
+  content: "✓";
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 11px;
+}
+
+.send-menu__count {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.send-menu__item.is-active .send-menu__count {
+  color: inherit;
+}
+
+.send-menu__sep {
+  height: 1px;
+  margin: 5px 4px;
+  background-color: var(--border);
+}
+
+.send-menu__hint {
+  margin: 4px 6px 2px;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+/* ---------- keyboard cheat sheet ---------- */
+
+.shortcut-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: rgba(8, 8, 9, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+.shortcut-modal__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(760px, 100%);
+  max-height: 80vh;
+  padding: 16px 20px 18px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--chrome);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.shortcut-modal__header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.shortcut-modal__title {
+  color: #f3f4f6;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shortcut-modal__hint {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.shortcut-modal__spacer {
+  flex: 1 1 auto;
+}
+
+.shortcut-modal__close {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.shortcut-modal__close:hover {
+  background-color: #2f2f32;
+  color: var(--text);
+}
+
+.shortcut-modal__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 26px;
+}
+
+.shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shortcut-group__title {
+  margin: 0;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.shortcut-group__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shortcut-row dt {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.shortcut-row dd {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* Key caps: one consistent look for the modal and the status bar hint. */
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: #1b1b1d;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* The `?` badge next to the version: quiet until hovered. */
+.status-bar__help {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.status-bar__help:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .shortcut-modal__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
   line-height: 1.6;
 }
 

@@ -19,6 +19,8 @@ interface StatusBarProps {
   /** A manual update check is in flight. */
   checkingUpdate: boolean;
   onCheckUpdate: () => void;
+  /** Opens the keyboard cheat sheet (same as pressing `?`). */
+  onShowShortcuts: () => void;
 }
 
 const ZOOM_LABELS: Record<ZoomMode, string> = {
@@ -50,6 +52,7 @@ export function StatusBar({
   appVersion,
   checkingUpdate,
   onCheckUpdate,
+  onShowShortcuts,
 }: StatusBarProps) {
   const versionButton = (
     <button
@@ -63,11 +66,24 @@ export function StatusBar({
     </button>
   );
 
+  const helpButton = (
+    <button
+      type="button"
+      className="status-bar__help"
+      onClick={onShowShortcuts}
+      title="快捷鍵速查 (?)"
+      aria-label="快捷鍵速查"
+    >
+      ?
+    </button>
+  );
+
   if (!photo) {
     return (
       <footer className="status-bar">
         <span className="status-bar__muted">尚未開啟任何照片</span>
         <span className="status-bar__spacer" />
+        {helpButton}
         {versionButton}
       </footer>
     );
@@ -90,6 +106,7 @@ export function StatusBar({
       <span className="status-bar__muted">{formatSize(photo.size)}</span>
       <span className="status-bar__zoom">{zoomPercent}%</span>
       <span className="status-bar__mode">{ZOOM_LABELS[zoomMode]}</span>
+      {helpButton}
       {versionButton}
     </footer>
   );
