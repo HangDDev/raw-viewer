@@ -1,15 +1,16 @@
 //! CR3 (Canon ISO base media file format) preview extraction.
 //!
 //! A CR3 file is an ISO-BMFF container: `ftyp` / `moov` / `mdat`. Canon stores
-//! proprietary boxes inside a `uuid` box and the large preview JPEG lives in the
-//! `PRVW` box (a small `THMB` box holds a 160x120 thumbnail).
+//! proprietary boxes inside a `uuid` box, the small `THMB` (160x120) and the
+//! medium `PRVW` (~1620x1080) previews live there, and the **full resolution
+//! JPEG** is a separate media track inside `mdat` (see `cr3_index`).
 //!
-//! The full resolution JPEG sample sits in `mdat` and requires parsing the
-//! Canon `CTBO` index - that is planned for a later milestone. For on-screen
-//! viewing the ~1620x1080 `PRVW` preview is what the first milestone delivers.
+//! `PRVW` stays the fast tier because it decodes instantly; the media track JPEG
+//! becomes the full tier so 100% inspection is true 1:1.
 
 use super::jpeg;
 use super::tiff::Candidate;
+use super::cr3_index;
 
 const MAX_DEPTH: u32 = 6;
 /// The proprietary header in front of the embedded JPEG is always tiny.
@@ -26,6 +27,26 @@ pub fn candidates(data: &[u8]) -> Vec<Candidate<'_>> {
 
     if found.is_empty() {
         scan_for_preview_boxes(data, &mut found);
+    }
+
+    // `PRVW` is only ~1620x1080. The full resolution JPEG sits on its own media
+    // track; adopt it only when it really is larger and starts with SOI.
+    if let Some(full) = cr3_index::full_resolution_preview(data) {
+        let area = jpeg::dimensions(full)
+            .map(|(width, height)| u64::from(width) * u64::from(height))
+            .unwrap_or(0);
+        let largest = found
+            .iter()
+            .map(|(_, candidate_area)| *candidate_area)
+            .max()
+            .unwrap_or(0);
+        let already_seen = found
+            .iter()
+            .any(|(bytes, _)| bytes.as_ptr() == full.as_ptr());
+
+        if area > largest && !already_seen {
+            found.push((full, area));
+        }
     }
 
     found.sort_by_key(|(_, area)| std::cmp::Reverse(*area));

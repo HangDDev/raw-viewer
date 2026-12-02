@@ -5,6 +5,7 @@
 //! pipeline, just a byte range handed to the WebView's decoder.
 
 pub mod cr3;
+pub mod cr3_index;
 pub mod jpeg;
 pub mod metadata;
 pub mod raf;
