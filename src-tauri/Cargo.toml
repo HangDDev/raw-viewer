@@ -1,6 +1,6 @@
 [package]
 name = "raw-viewer"
-version = "1.0.0"
+version = "1.0.1"
 description = "Fast RAW culling viewer - dual tier previews, lossless XMP writes, clipping overlay"
 authors = ["Raw Viewer contributors"]
 edition = "2024"
