@@ -143,7 +143,9 @@ impl<'a> Reader<'a> {
         };
 
         let field_width = if self.big_tiff { 8 } else { 4 };
-        let field = self.data.get(value_pos..value_pos.checked_add(field_width)?)?;
+        let field = self
+            .data
+            .get(value_pos..value_pos.checked_add(field_width)?)?;
         let mut value = [0u8; 8];
         value[..field_width].copy_from_slice(field);
 
@@ -172,7 +174,12 @@ impl<'a> Reader<'a> {
                 u64::from_be_bytes(entry.value)
             }
         } else {
-            let raw = [entry.value[0], entry.value[1], entry.value[2], entry.value[3]];
+            let raw = [
+                entry.value[0],
+                entry.value[1],
+                entry.value[2],
+                entry.value[3],
+            ];
             if self.little_endian {
                 u64::from(u32::from_le_bytes(raw))
             } else {
@@ -198,7 +205,6 @@ impl<'a> Reader<'a> {
             _ => None,
         }
     }
-
 }
 
 struct Scan<'r, 'a> {
@@ -263,8 +269,12 @@ impl<'r, 'a> Scan<'r, 'a> {
                 TAG_JPEG_OFFSET => jpeg_offset = reader.entry_uint(&entry, 0),
                 TAG_JPEG_LENGTH => jpeg_length = reader.entry_uint(&entry, 0),
                 TAG_COMPRESSION => compression = reader.entry_uint(&entry, 0),
-                TAG_STRIP_OFFSETS if entry.count == 1 => strip_offset = reader.entry_uint(&entry, 0),
-                TAG_STRIP_BYTE_COUNTS if entry.count == 1 => strip_length = reader.entry_uint(&entry, 0),
+                TAG_STRIP_OFFSETS if entry.count == 1 => {
+                    strip_offset = reader.entry_uint(&entry, 0)
+                }
+                TAG_STRIP_BYTE_COUNTS if entry.count == 1 => {
+                    strip_length = reader.entry_uint(&entry, 0)
+                }
                 TAG_SUB_IFDS => {
                     for sub_index in 0..entry.count.min(MAX_SUB_IFDS_PER_ENTRY) {
                         if let Some(offset) = reader.entry_uint(&entry, sub_index as usize) {
@@ -363,7 +373,12 @@ pub fn candidates(data: &[u8]) -> Vec<Candidate<'_>> {
     scan.walk_chain(first_ifd, 0);
 
     let mut found = scan.found;
-    found.sort_by(|left, right| right.area.cmp(&left.area).then_with(|| right.length.cmp(&left.length)));
+    found.sort_by(|left, right| {
+        right
+            .area
+            .cmp(&left.area)
+            .then_with(|| right.length.cmp(&left.length))
+    });
 
     found
         .into_iter()
@@ -431,4 +446,3 @@ mod tests {
         assert!(candidates(b"not a tiff file at all").is_empty());
     }
 }
-

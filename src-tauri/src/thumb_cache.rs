@@ -6,8 +6,8 @@
 //! a 61 MP decode (~180 MB) bounded regardless of how many threads ask for
 //! thumbnails at the same time.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use lru::LruCache;
 
 use crate::cache::CacheStats;
 use crate::preview::metadata::Shooting;
-use crate::preview::{self, jpeg, Tier};
+use crate::preview::{self, Tier, jpeg};
 
 /// Upper bound for the in-memory cache (the [-5, +15] window fits easily).
 pub const THUMB_CACHE_CAPACITY: usize = 100;
@@ -98,7 +98,9 @@ impl ThumbCache {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Memory hit only, never touches the disk.
@@ -159,7 +161,10 @@ impl ThumbCache {
         }
 
         // One decode+resize at a time: a 61 MP source needs ~180 MB transient.
-        let _render = self.render.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _render = self
+            .render
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         // Another thread may have produced the same preview while we waited.
         if let Some(entry) = self.read_disk(path) {
@@ -331,7 +336,8 @@ fn decode_entry(data: &[u8]) -> Option<ThumbEntry> {
         return None;
     }
 
-    let read_u32 = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    let read_u32 =
+        |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
     let read_u16 = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
 
     let orientation = read_u32(5);

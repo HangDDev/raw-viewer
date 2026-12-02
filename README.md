@@ -22,6 +22,7 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 - **隔離與復原** — 同磁碟區 `fs::rename` 搬移到 `_Rejected/`（含 sidecar，5 次重試以避開 Windows 檔案鎖），支援多層 undo stack；位於隔離目錄時會自動停用隔離動作。
 - **布林篩選表達式** — 零依賴遞迴下降解析器（`NOT > AND > OR`），星等／顏色芯片與文字表達式雙向同步，支援 `Shift` 連選與錯誤定位。
 - **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
+- **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。
 
 ### 支援格式
 
@@ -40,7 +41,7 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 | `` ` `` | 清除顏色標籤 |
 | `X` / `Delete` / `Backspace` | 隔離目前照片到 `_Rejected/` |
 | `Ctrl` + `Z` | 復原上一次隔離 |
-| `Esc` | 重設篩選 |
+| `Esc` | 重設篩選（更新卡片顯示時為關閉卡片） |
 | `O` | 開啟資料夾 |
 | `H` | 展開 / 收合右側檢視面板 |
 | `J` | 高光溢出 / 陰影溢出警告 |
@@ -65,8 +66,35 @@ npm run tauri dev      # 開發模式：Vite (1420) + Rust 熱重載
 打包發佈版（安裝檔輸出於 `src-tauri/target/release/bundle`）：
 
 ```bash
+# createUpdaterArtifacts 已開啟，本機打包必須提供簽名私鑰（可給檔案路徑）
+$env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\raw-viewer.key"
 npm run tauri build
 ```
+
+### 自動更新與發佈
+
+應用程式啟動約 2.5 秒後會靜默讀取 `https://github.com/HangDDev/raw-viewer/releases/latest/download/latest.json`，僅在發現新版本時彈出石墨灰更新卡片（版本號、更新說明、下載進度）；按下「立即更新」才會下載、驗簽、安裝並自動重啟，「稍後再說」則不再打擾。離線、GitHub 無法連線或尚未發佈 Release 時完全靜默。
+
+發佈新版本（GitHub Actions 會自動編譯並建立 Release）：
+
+```bash
+# 1. 同步提升三處版本號：package.json / src-tauri/Cargo.toml / src-tauri/tauri.conf.json
+# 2. 提交後打標籤推送，工作流程即被觸發
+git commit -am "chore: release v1.0.1"
+git tag -a v1.0.1 -m "Raw Viewer v1.0.1"
+git push origin main --tags
+```
+
+`.github/workflows/release.yml` 會用 `tauri-apps/tauri-action@v1` 在 `windows-latest`（x64）、`macos-latest`（aarch64）與 `macos-latest`（x64）建置，並上傳安裝檔、`.sig` 簽章與 `latest.json`（`releaseDraft: false`、`uploadUpdaterJson: true`、偏好 NSIS 安裝檔以便免提權更新）。
+
+倉庫需要設定以下 Secrets（`Settings → Secrets and variables → Actions`）：
+
+| Secret | 內容 |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | `~/.tauri/raw-viewer.key` 的完整內容（含 `untrusted comment:` 首行） |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 金鑰密碼；若為無密碼金鑰可留空或不建立 |
+
+> 私鑰遺失即無法再簽署更新，已安裝的使用者將無法自動升級，請務必離線備份 `raw-viewer.key`。
 
 ### 測試與檢查
 
@@ -133,6 +161,7 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 - **Reject and undo** — same-volume `fs::rename` into `_Rejected/` (sidecar travels along, 5 retries for Windows file locks), multi-level undo stack, and the action disables itself inside the reject folder.
 - **Boolean filter expressions** — zero-dependency recursive-descent parser (`NOT > AND > OR`) kept in sync with the rating / colour chips, with shift-range selection and error positions.
 - **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
+- **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted.
 
 ### Supported formats
 
@@ -154,6 +183,21 @@ npm run tauri build          # platform bundles in src-tauri/target/release/bund
 cd src-tauri && cargo test --lib && cargo clippy --all-targets && cd ..
 npm test && npx tsc --noEmit && npm run build
 ```
+
+### Updates and releases
+
+The app quietly reads `https://github.com/HangDDev/raw-viewer/releases/latest/download/latest.json` a couple of seconds after startup, shows a neutral update card only when a signed release exists, and installs + relaunches on demand. Offline machines and empty release lists stay silent.
+
+Push a `v*` tag to build and publish every platform: `.github/workflows/release.yml` runs `tauri-apps/tauri-action@v1` on Windows x64 plus macOS arm64 / x64, uploads installers, `.sig` files and `latest.json` to a published release.
+
+Repository secrets (`Settings → Secrets and variables → Actions`):
+
+| Secret | Value |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | full contents of `~/.tauri/raw-viewer.key` (including the `untrusted comment:` line) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | key password, or empty for a passwordless key |
+
+Because `bundle.createUpdaterArtifacts` is enabled, a local `npm run tauri build` also needs `TAURI_SIGNING_PRIVATE_KEY` set. Keep an offline backup of the private key — losing it ends the update chain for every installed copy.
 
 ### Known limitations
 

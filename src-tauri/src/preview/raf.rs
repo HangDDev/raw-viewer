@@ -59,8 +59,10 @@ mod tests {
         let preview = jpeg::sample_jpeg(7728, 5152);
         let mut data = vec![0u8; HEADER_LEN];
         data[..RAF_MAGIC.len()].copy_from_slice(RAF_MAGIC);
-        data[JPEG_OFFSET_POS..JPEG_OFFSET_POS + 4].copy_from_slice(&(HEADER_LEN as u32).to_be_bytes());
-        data[JPEG_LENGTH_POS..JPEG_LENGTH_POS + 4].copy_from_slice(&(preview.len() as u32).to_be_bytes());
+        data[JPEG_OFFSET_POS..JPEG_OFFSET_POS + 4]
+            .copy_from_slice(&(HEADER_LEN as u32).to_be_bytes());
+        data[JPEG_LENGTH_POS..JPEG_LENGTH_POS + 4]
+            .copy_from_slice(&(preview.len() as u32).to_be_bytes());
         data.extend_from_slice(&preview);
 
         let found = candidates(&data);

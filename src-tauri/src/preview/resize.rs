@@ -23,7 +23,9 @@ pub fn downscale(jpeg_bytes: &[u8], max_long_edge: u32) -> Result<(Vec<u8>, u32,
     let reader = ImageReader::new(Cursor::new(jpeg_bytes))
         .with_guessed_format()
         .map_err(|error| format!("failed to read jpeg: {error}"))?;
-    let decoded = reader.decode().map_err(|error| format!("failed to decode jpeg: {error}"))?;
+    let decoded = reader
+        .decode()
+        .map_err(|error| format!("failed to decode jpeg: {error}"))?;
 
     let (width, height) = (decoded.width(), decoded.height());
     if width == 0 || height == 0 {
@@ -80,9 +82,15 @@ mod tests {
         let source = sample_jpeg(6000, 4000);
         let (thumb, width, height) = downscale(&source, 1600).expect("downscale should succeed");
 
-        assert!(thumb.len() < source.len(), "the preview must be much smaller");
+        assert!(
+            thumb.len() < source.len(),
+            "the preview must be much smaller"
+        );
         assert_eq!((width, height), (1600, 1067));
-        assert_eq!(image::guess_format(&thumb).unwrap(), image::ImageFormat::Jpeg);
+        assert_eq!(
+            image::guess_format(&thumb).unwrap(),
+            image::ImageFormat::Jpeg
+        );
     }
 
     #[test]

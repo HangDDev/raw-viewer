@@ -11,12 +11,14 @@ import { HistogramPanel } from "./components/HistogramPanel";
 import { RatingStars } from "./components/RatingStars";
 import { StatusBar } from "./components/StatusBar";
 import { ToastStack } from "./components/Toast";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Viewer } from "./components/Viewer";
 import type { RenderTier } from "./components/Viewer";
 import type { AnalysisState } from "./hooks/useImageAnalysis";
 import { usePhotoLibrary } from "./hooks/usePhotoLibrary";
 import { usePreloader } from "./hooks/usePreloader";
 import { useToasts } from "./hooks/useToasts";
+import { useUpdater } from "./hooks/useUpdater";
 import { useViewToggles } from "./hooks/useViewToggles";
 import type { ZoomMode } from "./hooks/useZoomPan";
 
@@ -70,6 +72,11 @@ function App() {
   } = usePhotoLibrary(push);
 
   const { inspector, clipping, filmstrip, toggleInspector, toggleClipping, toggleFilmstrip } = useViewToggles();
+
+  // Silent, once per session, and never allowed to interrupt culling.
+  const updater = useUpdater();
+  const updatePromptOpen = updater.update !== null;
+  const dismissUpdate = updater.dismiss;
 
   const [analysis, setAnalysis] = useState<{ state: AnalysisState; tier: RenderTier } | null>(null);
 
@@ -131,6 +138,15 @@ function App() {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+        return;
+      }
+
+      // The update card is modal: it owns the keyboard while it is visible.
+      if (updatePromptOpen) {
+        if (event.code === "Escape") {
+          event.preventDefault();
+          dismissUpdate();
+        }
         return;
       }
 
@@ -212,6 +228,7 @@ function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    dismissUpdate,
     handleLabel,
     handleRate,
     next,
@@ -224,6 +241,7 @@ function App() {
     toggleFilmstrip,
     toggleInspector,
     undo,
+    updatePromptOpen,
     visible.length,
   ]);
 
@@ -372,6 +390,18 @@ function App() {
         onRate={handleRate}
         onLabel={handleLabel}
       />
+
+      {updater.update ? (
+        <UpdatePrompt
+          update={updater.update}
+          phase={updater.phase}
+          downloaded={updater.downloaded}
+          total={updater.total}
+          error={updater.error}
+          onInstall={updater.install}
+          onDismiss={updater.dismiss}
+        />
+      ) : null}
 
       <ToastStack toasts={toasts} />
     </div>

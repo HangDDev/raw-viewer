@@ -73,7 +73,10 @@ pub async fn get_image_info(app: AppHandle, path: String) -> Result<ImageInfo, S
 ///
 /// Runs on a blocking thread: a cold call may decode and resize a 61 MP JPEG.
 #[tauri::command]
-pub async fn fetch_thumbs(app: AppHandle, paths: Vec<String>) -> Result<tauri::ipc::Response, String> {
+pub async fn fetch_thumbs(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<tauri::ipc::Response, String> {
     let buffer = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut loaded: Vec<(String, Arc<ThumbEntry>)> = Vec::with_capacity(paths.len());
@@ -142,10 +145,16 @@ pub async fn set_rating(app: AppHandle, path: String, rating: i32) -> Result<Pho
 
 /// Writes or clears `xmp:Label` in the sidecar.
 #[tauri::command]
-pub async fn set_label(app: AppHandle, path: String, label: Option<String>) -> Result<PhotoMeta, String> {
+pub async fn set_label(
+    app: AppHandle,
+    path: String,
+    label: Option<String>,
+) -> Result<PhotoMeta, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let meta = state.xmp.set_label(std::path::Path::new(&path), label.as_deref())?;
+        let meta = state
+            .xmp
+            .set_label(std::path::Path::new(&path), label.as_deref())?;
         Ok(PhotoMeta {
             rating: meta.rating,
             label: meta.label,
@@ -182,7 +191,10 @@ pub async fn reject_photo(app: AppHandle, path: String) -> Result<RejectResult, 
 pub async fn undo_reject(app: AppHandle) -> Result<Option<PhotoEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        Ok(state.rejects.undo()?.and_then(|path| scanner::photo_entry(&path)))
+        Ok(state
+            .rejects
+            .undo()?
+            .and_then(|path| scanner::photo_entry(&path)))
     })
     .await
     .map_err(|error| format!("undo task failed: {error}"))?
@@ -193,5 +205,3 @@ pub async fn undo_reject(app: AppHandle) -> Result<Option<PhotoEntry>, String> {
 pub async fn reject_depth(state: State<'_, AppState>) -> Result<usize, String> {
     Ok(state.rejects.depth())
 }
-
-

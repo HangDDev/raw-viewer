@@ -15,7 +15,9 @@ const MAX_DEPTH: u32 = 6;
 /// The proprietary header in front of the embedded JPEG is always tiny.
 const MAX_HEADER_SEARCH: usize = 256;
 
-const CONTAINERS: [&[u8; 4]; 8] = [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"dinf", b"edts", b"mvex"];
+const CONTAINERS: [&[u8; 4]; 8] = [
+    b"moov", b"trak", b"mdia", b"minf", b"stbl", b"dinf", b"edts", b"mvex",
+];
 
 /// Lists the embedded previews (largest first) found in the box tree.
 pub fn candidates(data: &[u8]) -> Vec<Candidate<'_>> {
@@ -32,7 +34,11 @@ pub fn candidates(data: &[u8]) -> Vec<Candidate<'_>> {
         .into_iter()
         .map(|(bytes, _)| {
             let (width, height) = jpeg::dimensions(bytes).unwrap_or((0, 0));
-            Candidate { bytes, width, height }
+            Candidate {
+                bytes,
+                width,
+                height,
+            }
         })
         .collect()
 }
@@ -53,7 +59,13 @@ fn is_container(typ: &[u8; 4]) -> bool {
     CONTAINERS.iter().any(|candidate| candidate == &typ)
 }
 
-fn walk<'a>(data: &'a [u8], start: usize, end: usize, depth: u32, found: &mut Vec<(&'a [u8], u64)>) {
+fn walk<'a>(
+    data: &'a [u8],
+    start: usize,
+    end: usize,
+    depth: u32,
+    found: &mut Vec<(&'a [u8], u64)>,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -112,19 +124,28 @@ fn walk<'a>(data: &'a [u8], start: usize, end: usize, depth: u32, found: &mut Ve
     }
 }
 
-fn consider<'a>(data: &'a [u8], payload_start: usize, payload_end: usize, found: &mut Vec<(&'a [u8], u64)>) {
+fn consider<'a>(
+    data: &'a [u8],
+    payload_start: usize,
+    payload_end: usize,
+    found: &mut Vec<(&'a [u8], u64)>,
+) {
     if payload_start >= payload_end {
         return;
     }
 
-    let Some(stream) = jpeg::find_stream(&data[payload_start..payload_end], MAX_HEADER_SEARCH) else {
+    let Some(stream) = jpeg::find_stream(&data[payload_start..payload_end], MAX_HEADER_SEARCH)
+    else {
         return;
     };
     let area = jpeg::dimensions(stream)
         .map(|(width, height)| u64::from(width) * u64::from(height))
         .unwrap_or(0);
 
-    if found.iter().any(|(existing, _)| existing.as_ptr() == stream.as_ptr()) {
+    if found
+        .iter()
+        .any(|(existing, _)| existing.as_ptr() == stream.as_ptr())
+    {
         return;
     }
     found.push((stream, area));
@@ -146,7 +167,9 @@ fn scan_for_preview_boxes<'a>(data: &'a [u8], found: &mut Vec<(&'a [u8], u64)>) 
             continue;
         }
 
-        let size = u32_be(data, index - 4).map(|size| size as usize).unwrap_or(0);
+        let size = u32_be(data, index - 4)
+            .map(|size| size as usize)
+            .unwrap_or(0);
         if size < 8 {
             continue;
         }
@@ -183,7 +206,8 @@ mod tests {
 
         let prvw = box_bytes(b"PRVW", &preview_payload);
         let mut uuid_payload = [
-            0x85, 0xC0, 0xB6, 0x87, 0x82, 0x0F, 0x5E, 0x45, 0x8E, 0x2F, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+            0x85, 0xC0, 0xB6, 0x87, 0x82, 0x0F, 0x5E, 0x45, 0x8E, 0x2F, 0x00, 0x11, 0x22, 0x33,
+            0x44, 0x55,
         ]
         .to_vec();
         uuid_payload.extend_from_slice(&prvw);

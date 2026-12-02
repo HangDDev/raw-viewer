@@ -127,7 +127,9 @@ impl PreviewCache {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Returns a cached preview without touching the file system.
@@ -265,4 +267,3 @@ mod tests {
         assert!(cache.get(Path::new("c.jpg")).is_some());
     }
 }
-

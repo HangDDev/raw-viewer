@@ -78,7 +78,9 @@ pub fn read_rating_label(photo: &Path) -> RatingLabel {
 }
 
 fn is_description(node: &roxmltree::Node<'_, '_>) -> bool {
-    node.is_element() && node.tag_name().name() == "Description" && node.tag_name().namespace() == Some(RDF_NS)
+    node.is_element()
+        && node.tag_name().name() == "Description"
+        && node.tag_name().namespace() == Some(RDF_NS)
 }
 
 /// Looks a field up as an attribute first (Lightroom style) and as a child
@@ -93,7 +95,9 @@ fn field_value(document: &roxmltree::Document<'_>, name: &str) -> Option<String>
         }
 
         let element = node.children().find(|child| {
-            child.is_element() && child.tag_name().namespace() == Some(XMP_NS) && child.tag_name().name() == name
+            child.is_element()
+                && child.tag_name().namespace() == Some(XMP_NS)
+                && child.tag_name().name() == name
         });
         if let Some(element) = element {
             return Some(element.text().unwrap_or_default().trim().to_string());
@@ -140,7 +144,11 @@ fn find_attribute_value(text: &str, name: &str) -> Option<String> {
         let rest = text.get(after..)?.trim_start();
         if let Some(rest) = rest.strip_prefix('=') {
             let rest = rest.trim_start();
-            if let Some(quote) = rest.chars().next().filter(|quote| *quote == '"' || *quote == '\'') {
+            if let Some(quote) = rest
+                .chars()
+                .next()
+                .filter(|quote| *quote == '"' || *quote == '\'')
+            {
                 let value_start = quote.len_utf8();
                 if let Some(end) = rest.get(value_start..)?.find(quote) {
                     return Some(rest[value_start..value_start + end].to_string());
@@ -178,7 +186,8 @@ impl Field {
 /// Rewrites only the value bytes of `field`; every other byte is preserved.
 /// Returns `None` when the file already holds the requested value.
 fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>, String> {
-    let document = roxmltree::Document::parse(text).map_err(|error| format!("XMP 無法解析，已保留原檔：{error}"))?;
+    let document = roxmltree::Document::parse(text)
+        .map_err(|error| format!("XMP 無法解析，已保留原檔：{error}"))?;
     let name = field.name();
 
     // 1. Existing attribute (the form Lightroom writes).
@@ -206,7 +215,9 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
     // 2. Existing element (the form darktable and friends write).
     for node in document.descendants().filter(is_description) {
         let element = node.children().find(|child| {
-            child.is_element() && child.tag_name().namespace() == Some(XMP_NS) && child.tag_name().name() == name
+            child.is_element()
+                && child.tag_name().namespace() == Some(XMP_NS)
+                && child.tag_name().name() == name
         });
         let Some(element) = element else { continue };
 
@@ -219,8 +230,8 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
             Some(value) => match element.first_child().filter(|child| child.is_text()) {
                 Some(text_node) => patched.replace_range(text_node.range(), value),
                 None => {
-                    let qname =
-                        element_qname(text, element).ok_or_else(|| "無法定位 XMP 元素名稱，已保留原檔".to_string())?;
+                    let qname = element_qname(text, element)
+                        .ok_or_else(|| "無法定位 XMP 元素名稱，已保留原檔".to_string())?;
                     patched.replace_range(element.range(), &format!("<{qname}>{value}</{qname}>"));
                 }
             },
@@ -249,7 +260,10 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
     };
 
     let mut patched = text.to_string();
-    patched.insert_str(insert_at, &format!("{declaration} {prefix}:{name}=\"{value}\""));
+    patched.insert_str(
+        insert_at,
+        &format!("{declaration} {prefix}:{name}=\"{value}\""),
+    );
     Ok(Some(patched))
 }
 
@@ -303,7 +317,9 @@ fn start_tag_insert_position(text: &str, tag_start: usize) -> Option<usize> {
 fn element_qname<'a>(text: &'a str, element: roxmltree::Node<'a, 'a>) -> Option<&'a str> {
     let source = text.get(element.range())?;
     let name = source.strip_prefix('<')?;
-    let end = name.find(|character: char| character.is_ascii_whitespace() || character == '/' || character == '>')?;
+    let end = name.find(|character: char| {
+        character.is_ascii_whitespace() || character == '/' || character == '>'
+    })?;
     Some(&name[..end])
 }
 
@@ -334,7 +350,9 @@ fn write_field(photo: &Path, field: Field, value: Option<&str>) -> Result<Rating
 
     let sidecar = find_sidecar(photo).unwrap_or_else(|| default_sidecar(photo));
     let text = match std::fs::read(&sidecar) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|_| "XMP 不是有效的 UTF-8，已保留原檔".to_string())?,
+        Ok(bytes) => {
+            String::from_utf8(bytes).map_err(|_| "XMP 不是有效的 UTF-8，已保留原檔".to_string())?
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => template(),
         Err(error) => return Err(format!("無法讀取 XMP：{error}")),
     };
@@ -368,7 +386,9 @@ pub fn write_label(photo: &Path, label: Option<&str>) -> Result<RatingLabel, Str
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or_else(|| "XMP 路徑沒有父目錄".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "XMP 路徑沒有父目錄".to_string())?;
     std::fs::create_dir_all(parent).map_err(|error| format!("無法建立目錄：{error}"))?;
 
     let temporary = path.with_extension(format!("xmp.{}.tmp", std::process::id()));
@@ -409,8 +429,6 @@ impl XmpStore {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,7 +463,10 @@ mod tests {
             .expect("patch should succeed")
             .expect("value should change");
 
-        assert_eq!(patched, LR_STYLE.replace("xmp:Rating=\"2\"", "xmp:Rating=\"5\""));
+        assert_eq!(
+            patched,
+            LR_STYLE.replace("xmp:Rating=\"2\"", "xmp:Rating=\"5\"")
+        );
     }
 
     #[test]
@@ -454,7 +475,10 @@ mod tests {
             .expect("patch should succeed")
             .expect("value should change");
 
-        assert_eq!(patched, LR_STYLE.replace("xmp:Label=\"Yellow\"", "xmp:Label=\"Blue\""));
+        assert_eq!(
+            patched,
+            LR_STYLE.replace("xmp:Label=\"Yellow\"", "xmp:Label=\"Blue\"")
+        );
     }
 
     #[test]
@@ -470,7 +494,11 @@ mod tests {
 
     #[test]
     fn unchanged_value_is_a_no_op() {
-        assert!(patch(LR_STYLE, Field::Rating, Some("2")).expect("patch should succeed").is_none());
+        assert!(
+            patch(LR_STYLE, Field::Rating, Some("2"))
+                .expect("patch should succeed")
+                .is_none()
+        );
     }
 
     #[test]
@@ -479,7 +507,10 @@ mod tests {
             .expect("patch should succeed")
             .expect("value should change");
 
-        assert_eq!(patched, ELEMENT_STYLE.replace("<xmp:Rating>3<", "<xmp:Rating>4<"));
+        assert_eq!(
+            patched,
+            ELEMENT_STYLE.replace("<xmp:Rating>3<", "<xmp:Rating>4<")
+        );
     }
 
     #[test]
@@ -490,7 +521,10 @@ mod tests {
             .expect("value should change");
 
         assert!(patched.contains("<xmp:Rating>5</xmp:Rating>"));
-        assert_eq!(from_document(&roxmltree::Document::parse(&patched).unwrap()).rating, 5);
+        assert_eq!(
+            from_document(&roxmltree::Document::parse(&patched).unwrap()).rating,
+            5
+        );
     }
 
     #[test]
@@ -500,7 +534,10 @@ mod tests {
             .expect("patch should succeed")
             .expect("value should change");
 
-        assert_eq!(patched, source.replace("xap:Rating=\"1\"", "xap:Rating=\"5\""));
+        assert_eq!(
+            patched,
+            source.replace("xap:Rating=\"1\"", "xap:Rating=\"5\"")
+        );
     }
 
     #[test]
@@ -511,7 +548,10 @@ mod tests {
             .expect("value should change");
 
         assert_eq!(patched.replace(" xmp:Rating=\"4\"", ""), source);
-        assert_eq!(from_document(&roxmltree::Document::parse(&patched).unwrap()).rating, 4);
+        assert_eq!(
+            from_document(&roxmltree::Document::parse(&patched).unwrap()).rating,
+            4
+        );
     }
 
     #[test]
@@ -522,7 +562,10 @@ mod tests {
             .expect("value should change");
 
         assert!(patched.contains("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\""));
-        assert_eq!(from_document(&roxmltree::Document::parse(&patched).unwrap()).rating, 3);
+        assert_eq!(
+            from_document(&roxmltree::Document::parse(&patched).unwrap()).rating,
+            3
+        );
     }
 
     #[test]
@@ -544,7 +587,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("raw-viewer-xmp-{}-{stamp}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("raw-viewer-xmp-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir should be created");
 
         let photo = dir.join(name);
@@ -562,7 +606,11 @@ mod tests {
 
         let meta = write_label(&photo, Some("green")).expect("label should be written");
         assert_eq!(meta.rating, 4, "writing a label must keep the rating");
-        assert_eq!(meta.label.as_deref(), Some("Green"), "canonical Adobe spelling");
+        assert_eq!(
+            meta.label.as_deref(),
+            Some("Green"),
+            "canonical Adobe spelling"
+        );
 
         let meta = write_label(&photo, None).expect("label should be cleared");
         assert_eq!(meta.label, None);
@@ -616,4 +664,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

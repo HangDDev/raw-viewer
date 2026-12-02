@@ -50,7 +50,9 @@ impl RejectStack {
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<MoveRecord>> {
-        self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Moves the photo and its sidecar into `_Rejected`.
@@ -59,15 +61,20 @@ impl RejectStack {
             return Err(format!("找不到照片：{}", photo.display()));
         }
 
-        let folder = photo.parent().ok_or_else(|| "照片路徑沒有父目錄".to_string())?;
+        let folder = photo
+            .parent()
+            .ok_or_else(|| "照片路徑沒有父目錄".to_string())?;
         if is_reject_folder(folder) {
             return Err("目前已在隔離目錄中，不支援再次隔離".to_string());
         }
 
         let target_dir = folder.join(REJECT_FOLDER);
-        std::fs::create_dir_all(&target_dir).map_err(|error| format!("無法建立隔離目錄：{error}"))?;
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|error| format!("無法建立隔離目錄：{error}"))?;
 
-        let name = photo.file_name().ok_or_else(|| "照片沒有檔名".to_string())?;
+        let name = photo
+            .file_name()
+            .ok_or_else(|| "照片沒有檔名".to_string())?;
         let rejected = unique_path(&target_dir, name);
 
         // Move the photo first: if this fails, nothing has changed.
@@ -130,7 +137,10 @@ impl RejectStack {
             .original
             .parent()
             .ok_or_else(|| "原路徑沒有父目錄".to_string())?;
-        let name = record.original.file_name().ok_or_else(|| "原路徑沒有檔名".to_string())?;
+        let name = record
+            .original
+            .file_name()
+            .ok_or_else(|| "原路徑沒有檔名".to_string())?;
 
         // The original name may have been taken by a new file in the meantime.
         let destination = if record.original.exists() {
@@ -231,7 +241,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let folder = std::env::temp_dir().join(format!("raw-viewer-reject-{}-{stamp}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("raw-viewer-reject-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("temp folder should be created");
         folder
     }
@@ -247,7 +258,10 @@ mod tests {
         let outcome = stack.reject(&photo).expect("reject should succeed");
 
         assert!(!photo.exists());
-        assert_eq!(outcome.rejected, folder.join(REJECT_FOLDER).join("DSC1.NEF"));
+        assert_eq!(
+            outcome.rejected,
+            folder.join(REJECT_FOLDER).join("DSC1.NEF")
+        );
         assert!(outcome.rejected.is_file());
         assert!(
             folder.join(REJECT_FOLDER).join("DSC1.xmp").is_file(),
@@ -255,10 +269,16 @@ mod tests {
         );
         assert_eq!(stack.depth(), 1);
 
-        let restored = stack.undo().expect("undo should succeed").expect("something to undo");
+        let restored = stack
+            .undo()
+            .expect("undo should succeed")
+            .expect("something to undo");
         assert_eq!(restored, photo);
         assert!(photo.is_file());
-        assert!(folder.join("DSC1.xmp").is_file(), "the sidecar must come back too");
+        assert!(
+            folder.join("DSC1.xmp").is_file(),
+            "the sidecar must come back too"
+        );
         assert_eq!(stack.depth(), 0);
 
         let _ = std::fs::remove_dir_all(&folder);
@@ -279,7 +299,9 @@ mod tests {
         std::fs::write(&photo, b"raw").expect("photo should be written");
 
         let stack = RejectStack::new();
-        let error = stack.reject(&photo).expect_err("nested rejects must be refused");
+        let error = stack
+            .reject(&photo)
+            .expect_err("nested rejects must be refused");
 
         assert!(error.contains("隔離目錄"));
         assert!(photo.is_file(), "the photo must not be touched");
@@ -301,7 +323,10 @@ mod tests {
         let outcome = stack.reject(&photo).expect("reject should succeed");
 
         assert_eq!(outcome.rejected.file_name().unwrap(), "DSC1 (1).NEF");
-        assert_eq!(std::fs::read(rejected_dir.join("DSC1.NEF")).unwrap(), b"older");
+        assert_eq!(
+            std::fs::read(rejected_dir.join("DSC1.NEF")).unwrap(),
+            b"older"
+        );
 
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -318,7 +343,10 @@ mod tests {
         // A new file appears at the original path in the meantime.
         std::fs::write(&photo, b"new").expect("new photo");
 
-        let restored = stack.undo().expect("undo should succeed").expect("something to undo");
+        let restored = stack
+            .undo()
+            .expect("undo should succeed")
+            .expect("something to undo");
         assert_eq!(restored.file_name().unwrap(), "DSC1 (1).NEF");
         assert_eq!(std::fs::read(&photo).unwrap(), b"new");
         assert!(restored.is_file());

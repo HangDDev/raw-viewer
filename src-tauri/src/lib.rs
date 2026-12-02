@@ -14,8 +14,8 @@ mod thumb_cache;
 mod thumbs;
 pub mod xmp;
 
-use tauri::http::{Response, StatusCode};
 use tauri::Manager;
+use tauri::http::{Response, StatusCode};
 
 use crate::cache::AppState;
 
@@ -34,7 +34,10 @@ fn text_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
 
 fn preview_response(uri: &str, app: &tauri::AppHandle) -> Response<Vec<u8>> {
     let Some(path) = path_from_uri(uri) else {
-        return text_response(StatusCode::BAD_REQUEST, "missing non-empty `path` query parameter");
+        return text_response(
+            StatusCode::BAD_REQUEST,
+            "missing non-empty `path` query parameter",
+        );
     };
 
     let state = app.state::<AppState>();
@@ -45,7 +48,12 @@ fn preview_response(uri: &str, app: &tauri::AppHandle) -> Response<Vec<u8>> {
             .header("Cache-Control", "max-age=86400, immutable")
             .header("Access-Control-Allow-Origin", "*")
             .body(cached.jpeg.as_ref().clone())
-            .unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "failed to build response")),
+            .unwrap_or_else(|_| {
+                text_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to build response",
+                )
+            }),
         Err(error) => text_response(StatusCode::NOT_FOUND, &error),
     }
 }
@@ -109,6 +117,8 @@ fn path_from_uri(uri: &str) -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
@@ -118,7 +128,9 @@ pub fn run() {
             // Disk cache for generated previews: survives restarts and is pruned
             // to a fixed budget in the background.
             if let Ok(cache_dir) = app.path().app_cache_dir() {
-                state.thumbs.set_dir(cache_dir.join("raw-viewer").join("thumbs"));
+                state
+                    .thumbs
+                    .set_dir(cache_dir.join("raw-viewer").join("thumbs"));
             }
 
             let prune_app = app.handle().clone();
@@ -162,19 +174,28 @@ mod tests {
     #[test]
     fn parses_path_query_parameter() {
         let uri = "http://preview.localhost/image?path=C%3A%5Cshoots%5CDSC_0001.ARW";
-        assert_eq!(path_from_uri(uri), Some(r"C:\shoots\DSC_0001.ARW".to_string()));
+        assert_eq!(
+            path_from_uri(uri),
+            Some(r"C:\shoots\DSC_0001.ARW".to_string())
+        );
     }
 
     #[test]
     fn parses_convert_file_src_style_path() {
         let uri = "http://preview.localhost/C%3A%5Cshoots%5CDSC_0001.ARW";
-        assert_eq!(path_from_uri(uri), Some(r"C:\shoots\DSC_0001.ARW".to_string()));
+        assert_eq!(
+            path_from_uri(uri),
+            Some(r"C:\shoots\DSC_0001.ARW".to_string())
+        );
     }
 
     #[test]
     fn keeps_posix_absolute_paths_intact() {
         let encoded = "preview://localhost/%2Fhome%2Fme%2Fphoto.jpg";
-        assert_eq!(path_from_uri(encoded), Some("/home/me/photo.jpg".to_string()));
+        assert_eq!(
+            path_from_uri(encoded),
+            Some("/home/me/photo.jpg".to_string())
+        );
 
         let plain = "preview://localhost/home/me/photo.jpg";
         assert_eq!(path_from_uri(plain), Some("/home/me/photo.jpg".to_string()));
@@ -187,4 +208,3 @@ mod tests {
         assert_eq!(path_from_uri("not a valid url"), None);
     }
 }
-

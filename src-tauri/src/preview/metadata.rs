@@ -37,7 +37,10 @@ impl Shooting {
         if numerator == 1 {
             return Some(format!("1/{denominator}"));
         }
-        Some(format!("{:.1}", f64::from(numerator) / f64::from(denominator)))
+        Some(format!(
+            "{:.1}",
+            f64::from(numerator) / f64::from(denominator)
+        ))
     }
 }
 
@@ -91,7 +94,8 @@ impl Metadata {
             exposure: rational(exif, exif::Tag::ExposureTime, EXPOSURE_TIME)
                 .filter(|(numerator, denominator)| *numerator > 0 && *denominator > 0),
             f_number: ratio(exif, exif::Tag::FNumber, F_NUMBER),
-            iso: uint(exif, exif::Tag::PhotographicSensitivity, PHOTO_SENSITIVITY).filter(|value| *value > 0),
+            iso: uint(exif, exif::Tag::PhotographicSensitivity, PHOTO_SENSITIVITY)
+                .filter(|value| *value > 0),
             focal_length: ratio(exif, exif::Tag::FocalLength, FOCAL_LENGTH),
         };
 
@@ -178,10 +182,25 @@ mod tests {
         bytes.extend_from_slice(&(ENTRY_COUNT as u16).to_le_bytes());
 
         bytes.extend_from_slice(&entry(0x0112, 3, 1, [6, 0, 0, 0])); // Orientation = 6
-        bytes.extend_from_slice(&entry(EXPOSURE_TIME, 5, 1, (extra_offset as u32).to_le_bytes()));
-        bytes.extend_from_slice(&entry(F_NUMBER, 5, 1, ((extra_offset + 8) as u32).to_le_bytes()));
+        bytes.extend_from_slice(&entry(
+            EXPOSURE_TIME,
+            5,
+            1,
+            (extra_offset as u32).to_le_bytes(),
+        ));
+        bytes.extend_from_slice(&entry(
+            F_NUMBER,
+            5,
+            1,
+            ((extra_offset + 8) as u32).to_le_bytes(),
+        ));
         bytes.extend_from_slice(&entry(PHOTO_SENSITIVITY, 3, 1, [0x20, 0x03, 0, 0])); // ISO 800
-        bytes.extend_from_slice(&entry(FOCAL_LENGTH, 5, 1, ((extra_offset + 16) as u32).to_le_bytes()));
+        bytes.extend_from_slice(&entry(
+            FOCAL_LENGTH,
+            5,
+            1,
+            ((extra_offset + 16) as u32).to_le_bytes(),
+        ));
         bytes.extend_from_slice(&entry(PIXEL_X_DIMENSION, 4, 1, 6000u32.to_le_bytes()));
         bytes.extend_from_slice(&entry(PIXEL_Y_DIMENSION, 4, 1, 4000u32.to_le_bytes()));
 

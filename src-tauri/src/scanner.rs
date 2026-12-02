@@ -13,7 +13,8 @@ use std::path::Path;
 use serde::Serialize;
 
 /// Extensions are matched case-insensitively.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["arw", "cr2", "cr3", "nef", "raf", "dng", "jpg", "jpeg"];
+pub const SUPPORTED_EXTENSIONS: &[&str] =
+    &["arw", "cr2", "cr3", "nef", "raf", "dng", "jpg", "jpeg"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +41,9 @@ pub fn photo_entry(path: &Path) -> Option<PhotoEntry> {
 
     let name = path.file_name()?.to_string_lossy().into_owned();
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    let size = std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
+    let size = std::fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
     let meta = crate::xmp::read_rating_label(path);
 
     Some(PhotoEntry {
@@ -81,7 +84,8 @@ pub fn scan_folder(folder: &str) -> Result<Vec<PhotoEntry>, String> {
         return Err(format!("not a valid folder: {folder}"));
     }
 
-    let read_dir = std::fs::read_dir(directory).map_err(|error| format!("failed to read folder: {error}"))?;
+    let read_dir =
+        std::fs::read_dir(directory).map_err(|error| format!("failed to read folder: {error}"))?;
 
     let mut entries = Vec::new();
     for item in read_dir.flatten() {
@@ -93,7 +97,9 @@ pub fn scan_folder(folder: &str) -> Result<Vec<PhotoEntry>, String> {
     entries.sort_by(|left, right| {
         let left_key = left.name.to_lowercase();
         let right_key = right.name.to_lowercase();
-        left_key.cmp(&right_key).then_with(|| left.name.cmp(&right.name))
+        left_key
+            .cmp(&right_key)
+            .then_with(|| left.name.cmp(&right.name))
     });
 
     Ok(entries)
@@ -132,7 +138,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let folder = std::env::temp_dir().join(format!("raw-viewer-scan-{}-{stamp}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("raw-viewer-scan-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("temp folder should be created");
 
         for name in [
@@ -162,7 +169,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let folder = std::env::temp_dir().join(format!("raw-viewer-rating-{}-{stamp}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("raw-viewer-rating-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("temp folder should be created");
 
         std::fs::write(folder.join("DSC1.NEF"), b"raw").expect("photo should be written");

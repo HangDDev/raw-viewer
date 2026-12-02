@@ -49,7 +49,9 @@ impl PrefetchScheduler {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Replaces the window. `paths` must be ordered nearest first.
@@ -203,9 +205,18 @@ mod tests {
         scheduler.warm(vec![path("bg1.arw"), path("bg2.arw")]);
         scheduler.submit(vec![path("win.arw")]);
 
-        assert_eq!(scheduler.take_background_for_test(), Some((path("win.arw"), false)));
-        assert_eq!(scheduler.take_background_for_test(), Some((path("bg1.arw"), true)));
-        assert_eq!(scheduler.take_background_for_test(), Some((path("bg2.arw"), true)));
+        assert_eq!(
+            scheduler.take_background_for_test(),
+            Some((path("win.arw"), false))
+        );
+        assert_eq!(
+            scheduler.take_background_for_test(),
+            Some((path("bg1.arw"), true))
+        );
+        assert_eq!(
+            scheduler.take_background_for_test(),
+            Some((path("bg2.arw"), true))
+        );
     }
 
     #[test]
@@ -213,9 +224,18 @@ mod tests {
         let scheduler = PrefetchScheduler::new();
         scheduler.submit(vec![path("a.arw"), path("b.arw"), path("c.arw")]);
 
-        assert_eq!(scheduler.take_for_test().map(|(_, distance)| distance), Some(0));
-        assert_eq!(scheduler.take_for_test().map(|(_, distance)| distance), Some(1));
-        assert_eq!(scheduler.take_for_test().map(|(_, distance)| distance), Some(2));
+        assert_eq!(
+            scheduler.take_for_test().map(|(_, distance)| distance),
+            Some(0)
+        );
+        assert_eq!(
+            scheduler.take_for_test().map(|(_, distance)| distance),
+            Some(1)
+        );
+        assert_eq!(
+            scheduler.take_for_test().map(|(_, distance)| distance),
+            Some(2)
+        );
         assert!(scheduler.take_for_test().is_none());
     }
 
@@ -227,8 +247,14 @@ mod tests {
 
         scheduler.submit(vec![path("c.arw"), path("d.arw")]);
 
-        assert_eq!(scheduler.take_for_test().map(|(job, _)| job), Some(path("c.arw")));
-        assert_eq!(scheduler.take_for_test().map(|(job, _)| job), Some(path("d.arw")));
+        assert_eq!(
+            scheduler.take_for_test().map(|(job, _)| job),
+            Some(path("c.arw"))
+        );
+        assert_eq!(
+            scheduler.take_for_test().map(|(job, _)| job),
+            Some(path("d.arw"))
+        );
         assert!(
             scheduler.take_for_test().is_none(),
             "jobs from the previous keystroke must be dropped"
@@ -243,7 +269,10 @@ mod tests {
 
         scheduler.submit(vec![path("a.arw"), path("b.arw")]);
 
-        assert_eq!(scheduler.take_for_test().map(|(job, _)| job), Some(path("b.arw")));
+        assert_eq!(
+            scheduler.take_for_test().map(|(job, _)| job),
+            Some(path("b.arw"))
+        );
     }
 
     #[test]

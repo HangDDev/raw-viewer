@@ -56,9 +56,12 @@ pub struct PreviewPayload {
 /// metadata are both derived from that single mapping. `tier` selects between
 /// the lightweight preview used by the fit view and the full resolution one.
 pub fn extract_embedded_preview(path: &Path, tier: Tier) -> Result<PreviewPayload, String> {
-    let file = std::fs::File::open(path).map_err(|error| format!("failed to open file: {error}"))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("failed to open file: {error}"))?;
     // Safety: the file is only read, never modified while mapped.
-    let mapping = unsafe { memmap2::Mmap::map(&file).map_err(|error| format!("failed to map file: {error}"))? };
+    let mapping = unsafe {
+        memmap2::Mmap::map(&file).map_err(|error| format!("failed to map file: {error}"))?
+    };
     let data: &[u8] = &mapping;
 
     if data.len() < 4 {
@@ -72,7 +75,9 @@ pub fn extract_embedded_preview(path: &Path, tier: Tier) -> Result<PreviewPayloa
     // CR3 and RAF are not readable by the EXIF crate, so their preview JPEG is
     // used as the fallback.
     let exif = metadata::Metadata::from_container(data)
-        .or_else(|| largest.and_then(|candidate| metadata::Metadata::from_container(candidate.bytes)))
+        .or_else(|| {
+            largest.and_then(|candidate| metadata::Metadata::from_container(candidate.bytes))
+        })
         .unwrap_or_default();
 
     let full_size = exif
@@ -154,7 +159,11 @@ fn jpeg_candidates(data: &[u8]) -> Vec<Candidate<'_>> {
     };
 
     match stream.and_then(|bytes| jpeg::dimensions(bytes).map(|dimensions| (bytes, dimensions))) {
-        Some((bytes, (width, height))) => vec![Candidate { bytes, width, height }],
+        Some((bytes, (width, height))) => vec![Candidate {
+            bytes,
+            width,
+            height,
+        }],
         None => Vec::new(),
     }
 }
@@ -206,7 +215,9 @@ fn fallback_candidates(data: &[u8]) -> Vec<Candidate<'_>> {
             && let Some((width, height)) = jpeg::dimensions(stream)
         {
             let area = u64::from(width) * u64::from(height);
-            let is_new = !found.iter().any(|existing| existing.bytes.as_ptr() == stream.as_ptr());
+            let is_new = !found
+                .iter()
+                .any(|existing| existing.bytes.as_ptr() == stream.as_ptr());
             if area >= FALLBACK_MIN_AREA && is_new {
                 found.push(Candidate {
                     bytes: stream,
@@ -274,7 +285,11 @@ mod tests {
         ];
 
         let picked = pick_fast(&candidates).expect("a candidate should be picked");
-        assert_eq!(picked.long_edge(), 6000, "no medium preview: use the largest");
+        assert_eq!(
+            picked.long_edge(),
+            6000,
+            "no medium preview: use the largest"
+        );
     }
 
     #[test]
