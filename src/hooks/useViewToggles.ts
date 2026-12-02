@@ -1,48 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
 
-export interface ViewToggles {
-  /** Right hand inspector sidebar (histogram + shooting parameters). */
-  inspector: boolean;
-  clipping: boolean;
-  filmstrip: boolean;
+import type { PeakingColor, PeakingSensitivity } from "../analysisMath";
+import { DEFAULT_TOGGLES, normalizeToggles, type ToggleState } from "../viewToggleState";
+
+export type { ToggleState } from "../viewToggleState";
+
+export interface ViewToggles extends ToggleState {
   toggleInspector: () => void;
   toggleClipping: () => void;
   toggleFilmstrip: () => void;
-}
-
-interface ToggleState {
-  inspector: boolean;
-  clipping: boolean;
-  filmstrip: boolean;
+  togglePeaking: () => void;
+  setPeakingColor: (colour: PeakingColor) => void;
+  setPeakingSensitivity: (sensitivity: PeakingSensitivity) => void;
 }
 
 const STORAGE_KEY = "raw-viewer.view-toggles";
 
-const DEFAULTS: ToggleState = { inspector: true, clipping: false, filmstrip: true };
-
 function readStored(): ToggleState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULTS;
-
-    const parsed = JSON.parse(raw) as Partial<ToggleState> & { histogram?: boolean };
-    return {
-      // Older builds stored the histogram flag under `histogram`.
-      inspector:
-        typeof parsed.inspector === "boolean"
-          ? parsed.inspector
-          : typeof parsed.histogram === "boolean"
-            ? parsed.histogram
-            : DEFAULTS.inspector,
-      clipping: typeof parsed.clipping === "boolean" ? parsed.clipping : DEFAULTS.clipping,
-      filmstrip: typeof parsed.filmstrip === "boolean" ? parsed.filmstrip : DEFAULTS.filmstrip,
-    };
+    if (!raw) return DEFAULT_TOGGLES;
+    return normalizeToggles(JSON.parse(raw));
   } catch {
-    return DEFAULTS;
+    return DEFAULT_TOGGLES;
   }
 }
 
-/** H / J / F switches, remembered across restarts. */
+/** H / J / F / P switches and the peaking look, remembered across restarts. */
 export function useViewToggles(): ViewToggles {
   const [state, setState] = useState<ToggleState>(readStored);
 
@@ -57,6 +41,25 @@ export function useViewToggles(): ViewToggles {
   const toggleInspector = useCallback(() => setState((current) => ({ ...current, inspector: !current.inspector })), []);
   const toggleClipping = useCallback(() => setState((current) => ({ ...current, clipping: !current.clipping })), []);
   const toggleFilmstrip = useCallback(() => setState((current) => ({ ...current, filmstrip: !current.filmstrip })), []);
+  const togglePeaking = useCallback(() => setState((current) => ({ ...current, peaking: !current.peaking })), []);
 
-  return { ...state, toggleInspector, toggleClipping, toggleFilmstrip };
+  const setPeakingColor = useCallback(
+    (peakingColor: PeakingColor) => setState((current) => ({ ...current, peakingColor })),
+    [],
+  );
+  const setPeakingSensitivity = useCallback(
+    (peakingSensitivity: PeakingSensitivity) => setState((current) => ({ ...current, peakingSensitivity })),
+    [],
+  );
+
+  return {
+    ...state,
+    toggleInspector,
+    toggleClipping,
+    toggleFilmstrip,
+    togglePeaking,
+    setPeakingColor,
+    setPeakingSensitivity,
+  };
 }
+

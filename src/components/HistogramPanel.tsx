@@ -94,6 +94,9 @@ export function HistogramPanel({ state, tier, onHide }: HistogramPanelProps) {
 
   const clippedHigh = percentage(state.histogram?.clippedHigh ?? 0, state.histogram?.total ?? 0);
   const clippedLow = percentage(state.histogram?.clippedLow ?? 0, state.histogram?.total ?? 0);
+  // Any channel at/above the highlight threshold: the single channel warnings
+  // that used to be missed when the other two channels still held detail.
+  const clippedAny = percentage(state.histogram?.clippedAny ?? 0, state.histogram?.total ?? 0);
 
   return (
     <aside className="histogram" aria-label="直方圖">
@@ -113,6 +116,12 @@ export function HistogramPanel({ state, tier, onHide }: HistogramPanelProps) {
         <span className="histogram__low">陰影溢出 {clippedLow}%</span>
         <span className="histogram__spacer" />
         {state.analysing ? <span className="histogram__busy">分析中…</span> : null}
+      </div>
+
+      <div className="histogram__stats histogram__stats--secondary">
+        <span className="histogram__single" title="任一通道 ≥ 253：包含純白與單一通道溢出">
+          任一通道溢出 {clippedAny}%
+        </span>
       </div>
 
       {state.error ? <p className="histogram__error">{state.error}</p> : null}
