@@ -1,0 +1,6 @@
+## Release Notes & CHANGELOG Writing Rules
+
+- **Target Audience**: Everyday photographers and end users, NEVER developers.
+- **Language & Style**: Use clear, concise Traditional Chinese matching the app UI. Focus on user-facing benefits, workflows, and keyboard shortcuts (e.g., `按 P 鍵開啟峰值對焦`).
+- **Strictly Forbidden**: Never mention internal files, code identifiers, frameworks, tests, or CI details (such as `latest.json`, `node:test`, `cargo`, `CRLF`, `heredoc`, `toast`, `Worker`, `Ref`, `.tsx`, `.rs`, or GitHub Actions steps). Internal refactors and unit tests should be omitted from `CHANGELOG.md` unless they directly fix a user-visible bug.
+- **Format Compatibility**: Always keep top-level version headers in `## [x.y.z]` format (so `.github/scripts/release-notes.mjs` can extract them automatically), and organize items under simple user-friendly headings: `### 新功能`, `### 體驗優化`, and `### 問題修正`.
