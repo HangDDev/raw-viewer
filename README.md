@@ -1,0 +1,172 @@
+# Raw Viewer
+
+**快速的 RAW 選片檢視器** ｜ A fast RAW culling viewer built with Tauri v2 + React + TypeScript
+
+[繁體中文](#繁體中文) ｜ [English](#english)
+
+---
+
+## 繁體中文
+
+### 專案簡介
+
+Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它不做修圖，只把「開圖 → 判斷 → 標記 / 隔離」這件事做到極快：直接從 RAW 容器抽出內嵌預覽，透過雙級渲染與磁碟快取讓 61MP 的照片在數十毫秒內出現；星等與顏色標籤以無損 splice 寫入 XMP sidecar，**原始 RAW 檔永遠不被修改**。
+
+### 核心特性
+
+- **雙級渲染（fast / full）** — 內嵌預覽 ≥ 目標長邊時直接取用，否則以 `fast_image_resize` 降採樣（開發模式下 61MP 約 52ms）。快速層永遠先畫，原圖在背景升級後才替換；縮放座標以感測器像素為基準，換層時畫面不會位移。
+- **RVTH2 磁碟快取** — 記憶體（100 筆 / 32MB）+ 磁碟 LRU（512MB）雙層，快取檔以 42 bytes 表頭記錄方向、感測器尺寸、EXIF 拍攝參數與 JPEG 本體；縮圖以單一 binary IPC frame 批次回傳（`[u32 jsonLen][json][jpegs…]`），避開 WebView 的連線數上限。
+- **無損 XMP 寫入** — 以 `roxmltree` 取得節點位元組區間後做 byte-splice，保留 `crs:`、`dc:subject`、未知命名空間、`xpacket` 與 padding；解析失敗即拒絕寫入，寫入採原子改名。
+- **高光 / 陰影溢出警告** — `J` 開啟疊加遮罩（與照片共用同一個 CSS transform，縮放平移零位移誤差），側欄直方圖同時顯示高光溢出／陰影溢出百分比。
+- **虛擬膠片條** — 只渲染視窗內可見的縮圖，數千張也能流暢滾動；當前照片以 2px 純白邊框標示，底部中央膠囊手柄可折疊。
+- **隔離與復原** — 同磁碟區 `fs::rename` 搬移到 `_Rejected/`（含 sidecar，5 次重試以避開 Windows 檔案鎖），支援多層 undo stack；位於隔離目錄時會自動停用隔離動作。
+- **布林篩選表達式** — 零依賴遞迴下降解析器（`NOT > AND > OR`），星等／顏色芯片與文字表達式雙向同步，支援 `Shift` 連選與錯誤定位。
+- **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
+
+### 支援格式
+
+`ARW`、`CR2`、`CR3`、`NEF`、`DNG`、`RAF`、`TIF`（TIFF 基底容器）與 `JPG`。
+預覽抽取為自製輕量容器解析（TIFF IFD 走訪含 BigTIFF / SubIFD、CR3 ISO-BMFF `PRVW` box、RAF 表頭位移、JPEG SOF 解析），不做 RAW demosaic。
+
+### 快捷鍵
+
+| 按鍵 | 動作 |
+| --- | --- |
+| `←` / `→` | 上一張 / 下一張 |
+| `Home` / `End` | 第一張 / 最後一張 |
+| `1` – `5` | 設定星等 |
+| `0` | 清除星等 |
+| `6` `7` `8` `9` | 紅 / 黃 / 綠 / 藍標籤 |
+| `` ` `` | 清除顏色標籤 |
+| `X` / `Delete` / `Backspace` | 隔離目前照片到 `_Rejected/` |
+| `Ctrl` + `Z` | 復原上一次隔離 |
+| `Esc` | 重設篩選 |
+| `O` | 開啟資料夾 |
+| `H` | 展開 / 收合右側檢視面板 |
+| `J` | 高光溢出 / 陰影溢出警告 |
+| `F` | 展開 / 收合膠片條 |
+| `Z` | Fit ↔ 100%（檢視區） |
+| 滾輪 / 拖曳 / 雙擊 | 以游標為中心縮放 / 平移 / 切換 Fit 與 100% |
+| `Shift` + 點擊芯片 | 連選範圍 |
+
+### 系統需求
+
+- Node.js 20+、Rust 1.80+（`edition = 2024`）
+- Windows 10/11（WebView2）、macOS 12+、Linux（WebKitGTK）
+- 目前僅在 **Windows 11 + WebView2** 實機驗證
+
+### 本地開發
+
+```bash
+npm install            # 安裝前端依賴
+npm run tauri dev      # 開發模式：Vite (1420) + Rust 熱重載
+```
+
+打包發佈版（安裝檔輸出於 `src-tauri/target/release/bundle`）：
+
+```bash
+npm run tauri build
+```
+
+### 測試與檢查
+
+```bash
+cd src-tauri
+cargo test --lib              # Rust 單元測試
+cargo clippy --all-targets    # Rust lint
+
+cd ..
+npm test                      # 前端 node:test（篩選器、分析數學、虛擬滾動、路徑判斷）
+npx tsc --noEmit              # TypeScript 型別檢查
+npm run build                 # 前端 production build
+```
+
+### 專案結構
+
+```
+raw-viewer/
+├─ src/                       React 19 前端
+│  ├─ components/             Viewer / Filmstrip / HistogramPanel / FilterBar / ExifCard …
+│  ├─ hooks/                  預載、縮放平移、像素分析、篩選、面板開關
+│  ├─ analysisWorker.ts       OffscreenCanvas 直方圖與溢出遮罩（Web Worker）
+│  ├─ filterParser.ts         布林表達式解析器（含 node:test）
+│  ├─ virtualWindow.ts        虛擬滾動視窗計算（含 node:test）
+│  └─ api.ts                  Tauri IPC 封裝
+├─ src-tauri/
+│  ├─ src/preview/            TIFF / CR3 / RAF / JPEG 預覽抽取、EXIF、縮放
+│  ├─ src/thumb_cache.rs      RVTH2 記憶體 + 磁碟快取
+│  ├─ src/scheduler.rs        固定 2 工作緒池、世代失效、背景暖機
+│  ├─ src/xmp.rs              sidecar 無損 splice 寫入
+│  ├─ src/reject.rs           `_Rejected/` 隔離與復原
+│  ├─ examples/probe.rs       容器預覽診斷（`cargo run --example probe -- <file>`）
+│  └─ tauri.conf.json         視窗、bundle 與 CSP 設定
+└─ README.md
+```
+
+### 已知限制
+
+- 溢出遮罩長邊上限 4096px（61MP 照片在 100% 檢視時約 1.46× 降採樣）。
+- 部分 WebView2 版本的 Worker 無法讀取 `preview://`，此時直方圖會顯示錯誤（尚未實作 blob fallback）。
+- 隔離的 undo stack 僅存於記憶體，關閉程式後清空。
+- 縮圖磁碟格式為 `RVTH2`；從更早版本升級時舊快取會自動失效並重建一次。
+- 不支援 RAW demosaic、鏡頭校正或色彩管理（僅顯示容器內嵌預覽）。
+
+### 授權
+
+本專案目前**尚未指定開源授權條款**（All rights reserved）。若需使用、修改或再散布，請先與作者聯絡以取得授權。
+
+---
+
+## English
+
+### What it is
+
+Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It pulls the embedded preview straight out of the RAW container, renders it through a two-tier pipeline with disk caching (61 MP previews in tens of milliseconds), and writes ratings / colour labels into XMP sidecars with lossless byte splices — **the RAW file itself is never modified**.
+
+### Highlights
+
+- **Two-tier rendering** — reuse an embedded preview when it is large enough, otherwise downsample with `fast_image_resize` (~52 ms for 61 MP in dev builds). The fast tier paints immediately and is upgraded in the background; zoom is expressed in sensor pixels, so a tier swap never moves the picture.
+- **RVTH2 disk cache** — RAM (100 entries / 32 MB) plus a 512 MB on-disk LRU. A 42-byte header stores orientation, sensor size, EXIF shooting data and the JPEG payload; thumbnails travel as one binary IPC frame (`[u32 jsonLen][json][jpegs…]`) to bypass the WebView connection limit.
+- **Lossless XMP writes** — `roxmltree` yields byte ranges that are spliced in place, preserving `crs:`, `dc:subject`, unknown namespaces, the `xpacket` wrapper and padding. A parse failure refuses the write; writes are atomic renames.
+- **Highlight / shadow clipping warning** — `J` toggles an overlay that shares the photo's CSS transform (zoom and pan stay pixel-aligned) while the sidebar reports clipping percentages.
+- **Virtual filmstrip** — only visible thumbnails are mounted, so thousands of frames scroll smoothly. The current frame gets a 2 px white border and a centred capsule handle collapses the strip.
+- **Reject and undo** — same-volume `fs::rename` into `_Rejected/` (sidecar travels along, 5 retries for Windows file locks), multi-level undo stack, and the action disables itself inside the reject folder.
+- **Boolean filter expressions** — zero-dependency recursive-descent parser (`NOT > AND > OR`) kept in sync with the rating / colour chips, with shift-range selection and error positions.
+- **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
+
+### Supported formats
+
+`ARW`, `CR2`, `CR3`, `NEF`, `DNG`, `RAF`, `TIF` (TIFF-based containers) and `JPG`. Preview extraction uses hand-written container parsers (TIFF IFD walk including BigTIFF / SubIFDs, CR3 ISO-BMFF `PRVW` boxes, RAF header offsets, JPEG SOF parsing) — no RAW demosaic.
+
+### Shortcuts
+
+Arrows / `Home` / `End` navigate · `1`–`5` rating · `0` clear rating · `6`–`9` colour labels · `` ` `` clear label · `X` / `Delete` reject · `Ctrl+Z` undo · `Esc` reset filter · `O` open folder · `H` inspector · `J` clipping · `F` filmstrip · `Z` fit ↔ 100 % · wheel / drag / double-click to zoom-pan · `Shift` + chip click for ranges.
+
+### Requirements and development
+
+- Node.js 20+, Rust 1.80+ (`edition = 2024`), WebView2 / WebKitGTK — verified on **Windows 11 + WebView2**.
+
+```bash
+npm install
+npm run tauri dev            # Vite dev server + Rust hot reload
+npm run tauri build          # platform bundles in src-tauri/target/release/bundle
+
+cd src-tauri && cargo test --lib && cargo clippy --all-targets && cd ..
+npm test && npx tsc --noEmit && npm run build
+```
+
+### Known limitations
+
+- The clipping mask is capped at 4096 px on the long edge (~1.46× downsample on 61 MP at 100 %).
+- On some WebView2 builds the Web Worker cannot read `preview://`; the histogram then reports an error (blob fallback not implemented yet).
+- The reject undo stack lives in memory only.
+- Thumbnail disk entries use the `RVTH2` format — older caches are invalidated and rebuilt once after upgrading.
+- No RAW demosaic, lens correction or colour management: only container-embedded previews are shown.
+
+### License
+
+No open-source license has been chosen yet (all rights reserved). Please contact the author before using, modifying or redistributing this project.
+
+
+
+

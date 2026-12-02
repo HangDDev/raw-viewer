@@ -1,0 +1,14 @@
+* text=auto
+
+*.rs    text
+*.ts    text
+*.tsx   text
+*.css   text
+*.json  text
+*.md    text
+*.toml  text
+*.lock  text
+
+*.png   binary
+*.ico   binary
+*.icns  binary

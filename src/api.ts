@@ -1,0 +1,116 @@
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+
+import type { ImageInfo, PhotoEntry, PhotoMeta, ThumbMeta, ThumbPayload } from "./types";
+
+/** Must match `PREVIEW_SCHEME` in `src-tauri/src/lib.rs`. */
+const PREVIEW_PROTOCOL = "preview";
+
+/** Lists the supported RAW / JPEG files of a folder. */
+export function listImages(folder: string): Promise<PhotoEntry[]> {
+  return invoke<PhotoEntry[]>("scan_folder", { path: folder });
+}
+
+/** Returns sensor dimensions, orientation and fast preview size of one image. */
+export function getImageInfo(path: string): Promise<ImageInfo> {
+  return invoke<ImageInfo>("get_image_info", { path });
+}
+
+/**
+ * Fetches a batch of fast previews as one binary IPC response.
+ *
+ * One request for many images avoids the per-host connection limit of the
+ * WebView, which is what made navigation stall every few photos.
+ */
+export async function fetchThumbs(paths: string[]): Promise<ThumbPayload[]> {
+  if (paths.length === 0) return [];
+
+  const buffer = await invoke<ArrayBuffer>("fetch_thumbs", { paths });
+  const view = new DataView(buffer);
+  const jsonLength = view.getUint32(0, true);
+  const json = new TextDecoder().decode(new Uint8Array(buffer, 4, jsonLength));
+  const metas = JSON.parse(json) as ThumbMeta[];
+  const payloadStart = 4 + jsonLength;
+
+  return metas.map((meta) => ({
+    path: meta.path,
+    width: meta.width,
+    height: meta.height,
+    orientation: meta.orientation,
+    fullWidth: meta.fullWidth,
+    fullHeight: meta.fullHeight,
+    generated: meta.generated,
+    blob: new Blob([new Uint8Array(buffer, payloadStart + meta.offset, meta.length)], { type: "image/jpeg" }),
+  }));
+}
+
+/** Registers the sliding window so the backend workers extract it. */
+export function prefetchImages(paths: string[]): Promise<void> {
+  return invoke<void>("prefetch", { paths });
+}
+
+/** Queues the whole folder for low priority background warm-up. */
+export function warmFolder(paths: string[]): Promise<void> {
+  return invoke<void>("warm_folder", { paths });
+}
+
+/** Writes `xmp:Rating` into the sidecar (the RAW file is never touched). */
+export function setRating(path: string, rating: number): Promise<PhotoMeta> {
+  return invoke<PhotoMeta>("set_rating", { path, rating });
+}
+
+/** Writes or clears `xmp:Label` in the sidecar. */
+export function setLabel(path: string, label: string | null): Promise<PhotoMeta> {
+  return invoke<PhotoMeta>("set_label", { path, label });
+}
+
+export interface RejectResult {
+  rejectedPath: string;
+  name: string;
+}
+
+/** Moves the photo (and its sidecar) into the `_Rejected` folder. */
+export function rejectPhoto(path: string): Promise<RejectResult> {
+  return invoke<RejectResult>("reject_photo", { path });
+}
+
+/** Must match `REJECT_FOLDER` in `src-tauri/src/reject.rs`. */
+export const REJECT_FOLDER = "_Rejected";
+
+/**
+ * True when `folder` *is* a reject folder.
+ *
+ * The backend refuses to create a nested `_Rejected`, so the isolate action has
+ * to be disabled while browsing the reject folder itself.
+ */
+export function isRejectFolder(folder: string | null): boolean {
+  if (!folder) return false;
+
+  const name = folder.split(/[\\/]+/).filter(Boolean).pop() ?? "";
+  return name.toLowerCase() === REJECT_FOLDER.toLowerCase();
+}
+
+/** Restores the most recently rejected photo. */
+export function undoReject(): Promise<PhotoEntry | null> {
+  return invoke<PhotoEntry | null>("undo_reject");
+}
+
+/** How many reject operations can still be undone. */
+export function rejectDepth(): Promise<number> {
+  return invoke<number>("reject_depth");
+}
+
+/**
+ * Builds the URL of the full resolution preview.
+ *
+ * Only used for the 100% view, so at most one or two of these are in flight —
+ * thumbnails travel through the IPC batch above instead.
+ */
+export function previewUrl(path: string): string {
+  if (isTauri()) {
+    return convertFileSrc(path, PREVIEW_PROTOCOL);
+  }
+
+  const isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+  const origin = isWindows ? `http://${PREVIEW_PROTOCOL}.localhost` : `${PREVIEW_PROTOCOL}://localhost`;
+  return `${origin}/image?path=${encodeURIComponent(path)}`;
+}

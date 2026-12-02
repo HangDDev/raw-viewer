@@ -1,0 +1,197 @@
+//! Tauri commands exposed to the frontend.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use crate::cache::{AppState, CacheStats, ImageInfo};
+use crate::scanner::{self, PhotoEntry};
+use crate::thumb_cache::ThumbEntry;
+use crate::thumbs::{self, FrameItem};
+
+/// XMP rating and colour label of one photo.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoMeta {
+    pub rating: i32,
+    pub label: Option<String>,
+}
+
+/// Result of moving a photo into the isolation folder.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RejectResult {
+    pub rejected_path: String,
+    pub name: String,
+}
+
+/// Cache occupancy of both tiers (diagnostics).
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheReport {
+    pub full: CacheStats,
+    pub thumbs: CacheStats,
+}
+
+/// Lists the supported image files of a folder, sorted by file name.
+#[tauri::command]
+pub async fn scan_folder(path: String) -> Result<Vec<PhotoEntry>, String> {
+    scanner::scan_folder(&path)
+}
+
+/// Returns the sensor dimensions, orientation and fast preview size of an image.
+///
+/// Pulls the lightweight preview, so the answer is a cache hit once the
+/// thumbnail has been fetched - and a cold call may decode+resize, hence the
+/// blocking thread.
+#[tauri::command]
+pub async fn get_image_info(app: AppHandle, path: String) -> Result<ImageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let thumb = state.thumbs.load(std::path::Path::new(&path))?;
+        let (width, height) = thumb.full_size.unwrap_or((thumb.width, thumb.height));
+
+        Ok(ImageInfo {
+            width,
+            height,
+            orientation: thumb.orientation,
+            preview_width: thumb.width,
+            preview_height: thumb.height,
+            exposure_time: thumb.shooting.exposure_label(),
+            f_number: thumb.shooting.f_number,
+            iso: thumb.shooting.iso,
+            focal_length: thumb.shooting.focal_length,
+        })
+    })
+    .await
+    .map_err(|error| format!("metadata task failed: {error}"))?
+}
+
+/// Returns a batch of fast previews as one binary frame.
+///
+/// Runs on a blocking thread: a cold call may decode and resize a 61 MP JPEG.
+#[tauri::command]
+pub async fn fetch_thumbs(app: AppHandle, paths: Vec<String>) -> Result<tauri::ipc::Response, String> {
+    let buffer = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut loaded: Vec<(String, Arc<ThumbEntry>)> = Vec::with_capacity(paths.len());
+
+        for path in paths {
+            if let Ok(entry) = state.thumbs.load(std::path::Path::new(&path)) {
+                loaded.push((path, entry));
+            }
+        }
+
+        let items: Vec<FrameItem<'_>> = loaded
+            .iter()
+            .map(|(path, entry)| FrameItem {
+                path: path.as_str(),
+                entry: entry.as_ref(),
+            })
+            .collect();
+
+        thumbs::encode(&items)
+    })
+    .await
+    .map_err(|error| format!("thumbnail task failed: {error}"))?;
+
+    Ok(tauri::ipc::Response::new(buffer))
+}
+
+/// Registers the sliding window (`[-5, +15]`, nearest first) with the scheduler.
+#[tauri::command]
+pub async fn prefetch(paths: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
+    let paths = paths.into_iter().map(PathBuf::from).collect();
+    state.scheduler.submit(paths);
+    Ok(())
+}
+
+/// Queues a whole folder for background warm-up (lowest priority).
+#[tauri::command]
+pub async fn warm_folder(paths: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
+    let paths = paths.into_iter().map(PathBuf::from).collect();
+    state.scheduler.warm(paths);
+    Ok(())
+}
+
+/// Cache occupancy (diagnostics).
+#[tauri::command]
+pub async fn cache_stats(state: State<'_, AppState>) -> Result<CacheReport, String> {
+    Ok(CacheReport {
+        full: state.cache.stats(),
+        thumbs: state.thumbs.stats(),
+    })
+}
+
+/// Writes `xmp:Rating` into the sidecar (never the RAW file).
+#[tauri::command]
+pub async fn set_rating(app: AppHandle, path: String, rating: i32) -> Result<PhotoMeta, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let meta = state.xmp.set_rating(std::path::Path::new(&path), rating)?;
+        Ok(PhotoMeta {
+            rating: meta.rating,
+            label: meta.label,
+        })
+    })
+    .await
+    .map_err(|error| format!("rating task failed: {error}"))?
+}
+
+/// Writes or clears `xmp:Label` in the sidecar.
+#[tauri::command]
+pub async fn set_label(app: AppHandle, path: String, label: Option<String>) -> Result<PhotoMeta, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let meta = state.xmp.set_label(std::path::Path::new(&path), label.as_deref())?;
+        Ok(PhotoMeta {
+            rating: meta.rating,
+            label: meta.label,
+        })
+    })
+    .await
+    .map_err(|error| format!("label task failed: {error}"))?
+}
+
+/// Moves the photo (and its sidecar) into `_Rejected`.
+#[tauri::command]
+pub async fn reject_photo(app: AppHandle, path: String) -> Result<RejectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let outcome = state.rejects.reject(std::path::Path::new(&path))?;
+
+        let name = outcome
+            .rejected
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Ok(RejectResult {
+            rejected_path: outcome.rejected.to_string_lossy().into_owned(),
+            name,
+        })
+    })
+    .await
+    .map_err(|error| format!("reject task failed: {error}"))?
+}
+
+/// Restores the most recently rejected photo and returns its list entry.
+#[tauri::command]
+pub async fn undo_reject(app: AppHandle) -> Result<Option<PhotoEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(state.rejects.undo()?.and_then(|path| scanner::photo_entry(&path)))
+    })
+    .await
+    .map_err(|error| format!("undo task failed: {error}"))?
+}
+
+/// How many reject operations can still be undone.
+#[tauri::command]
+pub async fn reject_depth(state: State<'_, AppState>) -> Result<usize, String> {
+    Ok(state.rejects.depth())
+}
+
+

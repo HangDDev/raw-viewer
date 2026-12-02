@@ -1,0 +1,428 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { open } from "@tauri-apps/plugin-dialog";
+
+import {
+  getImageInfo,
+  listImages,
+  rejectDepth,
+  rejectPhoto,
+  setLabel,
+  setRating,
+  undoReject,
+} from "../api";
+import {
+  chipsToNode,
+  chipsToQuery,
+  nodeToChips,
+  toggleLabel,
+  toggleRating,
+  EMPTY_CHIPS,
+  type ChipJoin,
+  type ChipSelection,
+} from "../filterChips";
+import { FilterSyntaxError, evaluateFilter, parseFilter, type FilterNode } from "../filterParser";
+import { hasThumb } from "../imageCache";
+import type { ImageInfo, PhotoEntry } from "../types";
+import { useDebouncedValue } from "./useDebouncedValue";
+
+/**
+ * How long the user has to rest on a photo before it is loaded. Rapid key
+ * presses therefore never trigger a load for the photos passed on the way.
+ */
+const SETTLE_DELAY_MS = 120;
+
+export type NoticeKind = "info" | "error";
+export type Notice = (text: string, kind?: NoticeKind) => void;
+
+/** Dual-mode filter state: chips and a free-form expression stay in sync. */
+export interface FilterState {
+  /** AST used for filtering - always the last *valid* expression. */
+  ast: FilterNode;
+  /** Raw text of the query box. */
+  query: string;
+  /** Chip selection (kept in sync whenever the expression is chip-shaped). */
+  chips: ChipSelection;
+  mode: "chips" | "custom";
+  /** Parse error, shown as a gentle hint while the list keeps the last result. */
+  error: string | null;
+}
+
+function initialFilter(): FilterState {
+  return { ast: { kind: "all" }, query: "", chips: { ...EMPTY_CHIPS }, mode: "chips", error: null };
+}
+
+export interface PhotoLibrary {
+  folder: string | null;
+  /** Every photo of the folder, with its rating and label. */
+  photos: PhotoEntry[];
+  /** Photos matching the active filter; `index` points into this list. */
+  visible: PhotoEntry[];
+  filter: FilterState;
+  toggleRatingChip: (rating: number, extend: boolean) => void;
+  toggleLabelChip: (label: string | null, extend: boolean) => void;
+  setChipJoin: (join: ChipJoin) => void;
+  setFilterQuery: (query: string) => void;
+  resetFilter: () => void;
+  /** Immediate index into `visible`. */
+  index: number;
+  /** Immediate photo. */
+  current: PhotoEntry | null;
+  /** Index after the settle delay (or immediately for warm photos). */
+  settledIndex: number;
+  /** Photo that the viewer / preloader / metadata fetch should use. */
+  active: PhotoEntry | null;
+  /** Image geometry cache keyed by absolute path. */
+  infos: Record<string, ImageInfo>;
+  isScanning: boolean;
+  error: string | null;
+  /** Pending undo entries. */
+  undoDepth: number;
+  openFolder: () => Promise<void>;
+  select: (index: number) => void;
+  next: () => void;
+  previous: () => void;
+  rate: (rating: number) => void;
+  label: (label: string | null) => void;
+  reject: () => void;
+  undo: () => void;
+}
+
+function clampIndex(value: number, length: number): number {
+  if (length <= 0) return 0;
+  return Math.min(Math.max(value, 0), length - 1);
+}
+
+/** Same ordering the backend uses when it scans the folder. */
+function sortPhotos(list: PhotoEntry[]): PhotoEntry[] {
+  return [...list].sort((left, right) => {
+    const leftKey = left.name.toLowerCase();
+    const rightKey = right.name.toLowerCase();
+    if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+    if (left.name === right.name) return 0;
+    return left.name < right.name ? -1 : 1;
+  });
+}
+
+function describe(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+export function usePhotoLibrary(notify: Notice): PhotoLibrary {
+  const [folder, setFolder] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<PhotoEntry[]>([]);
+  const [filter, setFilterState] = useState<FilterState>(initialFilter);
+  const ratingAnchor = useRef<number | null>(null);
+  const labelAnchor = useRef<string | null | undefined>(undefined);
+  const [index, setIndex] = useState(0);
+  const [infos, setInfos] = useState<Record<string, ImageInfo>>({});
+  const [isScanning, setIsScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [selectRequest, setSelectRequest] = useState<string | null>(null);
+
+  const visible = useMemo(
+    () => photos.filter((photo) => evaluateFilter(filter.ast, photo)),
+    [photos, filter.ast],
+  );
+
+  const openFolder = useCallback(async () => {
+    try {
+      const selection = await open({ directory: true, multiple: false, title: "選擇照片資料夾" });
+      if (typeof selection !== "string") return;
+
+      setIsScanning(true);
+      setError(null);
+
+      const entries = await listImages(selection);
+      setFolder(selection);
+      setPhotos(entries);
+      setFilterState(initialFilter());
+      ratingAnchor.current = null;
+      labelAnchor.current = undefined;
+      setIndex(0);
+      setInfos({});
+
+      void rejectDepth()
+        .then(setUndoDepth)
+        .catch(() => setUndoDepth(0));
+
+      if (entries.length === 0) {
+        setError("此資料夾沒有支援的 RAW / JPG 檔案");
+      }
+    } catch (cause) {
+      setError(describe(cause));
+    } finally {
+      setIsScanning(false);
+    }
+  }, []);
+
+  // Keep the index inside the list when photos are filtered or rejected.
+  useEffect(() => {
+    setIndex((current) => clampIndex(current, visible.length));
+  }, [visible.length]);
+
+  /** Applies a filter, keeping the current photo on screen whenever possible. */
+  const applyFilter = useCallback(
+    (next: FilterState) => {
+      const currentPath = visible[index]?.path ?? null;
+      const nextVisible = photos.filter((photo) => evaluateFilter(next.ast, photo));
+
+      setFilterState(next);
+
+      if (currentPath) {
+        const found = nextVisible.findIndex((photo) => photo.path === currentPath);
+        if (found >= 0) {
+          setIndex(found);
+          return;
+        }
+      }
+      setIndex((current) => clampIndex(current, nextVisible.length));
+    },
+    [index, photos, visible],
+  );
+
+  /** Chips are authoritative in chip mode: derive the AST and the query text. */
+  const applyChips = useCallback(
+    (chips: ChipSelection) => {
+      applyFilter({ ast: chipsToNode(chips), query: chipsToQuery(chips), chips, mode: "chips", error: null });
+    },
+    [applyFilter],
+  );
+
+  const toggleRatingChip = useCallback(
+    (rating: number, extend: boolean) => {
+      const anchor = ratingAnchor.current;
+      const chips = toggleRating(filter.chips, rating, extend && anchor !== null, anchor);
+      ratingAnchor.current = rating;
+      applyChips(chips);
+    },
+    [applyChips, filter.chips],
+  );
+
+  const toggleLabelChip = useCallback(
+    (label: string | null, extend: boolean) => {
+      const anchor = labelAnchor.current;
+      const chips = toggleLabel(filter.chips, label, extend && anchor !== undefined, anchor);
+      labelAnchor.current = label;
+      applyChips(chips);
+    },
+    [applyChips, filter.chips],
+  );
+
+  const setChipJoin = useCallback(
+    (join: ChipJoin) => applyChips({ ...filter.chips, join }),
+    [applyChips, filter.chips],
+  );
+
+  const setFilterQuery = useCallback(
+    (query: string) => {
+      try {
+        const ast = parseFilter(query);
+        const chips = nodeToChips(ast);
+
+        if (chips) {
+          applyFilter({ ast, query, chips, mode: "chips", error: null });
+          return;
+        }
+        // Valid but not expressible with chips: keep the chips for reference.
+        applyFilter({ ast, query, chips: filter.chips, mode: "custom", error: null });
+      } catch (cause) {
+        const message =
+          cause instanceof FilterSyntaxError
+            ? `${cause.message}（第 ${cause.position + 1} 個字元）`
+            : describe(cause);
+
+        // Keep the previous AST so the list never flickers while typing.
+        setFilterState((current) => ({ ...current, query, mode: "custom", error: message }));
+      }
+    },
+    [applyFilter, filter.chips],
+  );
+
+  const resetFilter = useCallback(() => {
+    ratingAnchor.current = null;
+    labelAnchor.current = undefined;
+    applyFilter(initialFilter());
+  }, [applyFilter]);
+
+  const select = useCallback(
+    (nextIndex: number) => setIndex(clampIndex(nextIndex, visible.length)),
+    [visible.length],
+  );
+
+  const next = useCallback(() => {
+    setIndex((current) => clampIndex(current + 1, visible.length));
+  }, [visible.length]);
+
+  const previous = useCallback(() => {
+    setIndex((current) => clampIndex(current - 1, visible.length));
+  }, [visible.length]);
+
+  const patchPhoto = useCallback((path: string, patch: Partial<Pick<PhotoEntry, "rating" | "label">>) => {
+    setPhotos((list) => list.map((photo) => (photo.path === path ? { ...photo, ...patch } : photo)));
+  }, []);
+
+  const rate = useCallback(
+    (rating: number) => {
+      const photo = visible[index];
+      if (!photo) return;
+
+      const path = photo.path;
+      const clamped = Math.max(0, Math.min(5, Math.round(rating)));
+      const previous = photo.rating;
+
+      patchPhoto(path, { rating: clamped });
+
+      void setRating(path, clamped)
+        .then((meta) => {
+          setPhotos((list) =>
+            list.map((item) =>
+              item.path === path && item.rating === clamped
+                ? { ...item, rating: meta.rating, label: meta.label }
+                : item,
+            ),
+          );
+          if (!evaluateFilter(filter.ast, { rating: meta.rating, label: meta.label })) {
+            notify("已移出目前篩選");
+          }
+        })
+        .catch((cause: unknown) => {
+          patchPhoto(path, { rating: previous });
+          notify(`星等寫入失敗：${describe(cause)}`, "error");
+        });
+    },
+    [filter, index, notify, patchPhoto, visible],
+  );
+
+  const label = useCallback(
+    (nextLabel: string | null) => {
+      const photo = visible[index];
+      if (!photo) return;
+
+      const path = photo.path;
+      const previous = photo.label;
+
+      patchPhoto(path, { label: nextLabel });
+
+      void setLabel(path, nextLabel)
+        .then((meta) => {
+          setPhotos((list) =>
+            list.map((item) =>
+              item.path === path && item.label === nextLabel
+                ? { ...item, rating: meta.rating, label: meta.label }
+                : item,
+            ),
+          );
+          if (!evaluateFilter(filter.ast, { rating: meta.rating, label: meta.label })) {
+            notify("已移出目前篩選");
+          }
+        })
+        .catch((cause: unknown) => {
+          patchPhoto(path, { label: previous });
+          notify(`顏色標籤寫入失敗：${describe(cause)}`, "error");
+        });
+    },
+    [filter, index, notify, patchPhoto, visible],
+  );
+
+  const reject = useCallback(() => {
+    const photo = visible[index];
+    if (!photo) return;
+
+    void rejectPhoto(photo.path)
+      .then(() => {
+        setPhotos((list) => list.filter((item) => item.path !== photo.path));
+        setUndoDepth((depth) => depth + 1);
+        notify(`已隔離 ${photo.name}（Ctrl+Z 可復原）`);
+      })
+      .catch((cause: unknown) => {
+        notify(`無法隔離 ${photo.name}：${describe(cause)}`, "error");
+      });
+  }, [index, notify, visible]);
+
+  const undo = useCallback(() => {
+    void undoReject()
+      .then((restored) => {
+        if (!restored) {
+          notify("沒有可復原的隔離");
+          return;
+        }
+
+        setUndoDepth((depth) => Math.max(0, depth - 1));
+        setPhotos((list) => sortPhotos([...list.filter((item) => item.path !== restored.path), restored]));
+
+        if (!evaluateFilter(filter.ast, restored)) {
+          resetFilter();
+        }
+        setSelectRequest(restored.path);
+        notify(`已復原 ${restored.name}`);
+      })
+      .catch((cause: unknown) => notify(`無法復原：${describe(cause)}`, "error"));
+  }, [filter, notify, resetFilter]);
+
+  // Jump to a photo that was just restored from the isolation folder.
+  useEffect(() => {
+    if (!selectRequest) return;
+
+    const found = visible.findIndex((photo) => photo.path === selectRequest);
+    if (found >= 0) setIndex(found);
+    setSelectRequest(null);
+  }, [selectRequest, visible]);
+
+  const current = visible[index] ?? null;
+
+  // 0 ms switch for pre-read neighbours, 120 ms settle otherwise.
+  const currentIsWarm = current ? hasThumb(current.path) : false;
+  const settledIndex = useDebouncedValue(index, SETTLE_DELAY_MS, currentIsWarm, visible);
+  const active = visible[settledIndex] ?? null;
+  const activePath = active?.path;
+
+  // Fetch image geometry lazily and remember it for the rest of the session.
+  useEffect(() => {
+    if (!activePath || infos[activePath]) return undefined;
+
+    let cancelled = false;
+    getImageInfo(activePath)
+      .then((info) => {
+        if (!cancelled) {
+          setInfos((cache) => ({ ...cache, [activePath]: info }));
+        }
+      })
+      .catch(() => {
+        /* unreadable preview: the viewer shows the failure instead */
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activePath, infos]);
+
+  return {
+    folder,
+    photos,
+    visible,
+    filter,
+    toggleRatingChip,
+    toggleLabelChip,
+    setChipJoin,
+    setFilterQuery,
+    resetFilter,
+    index,
+    current,
+    settledIndex,
+    active,
+    infos,
+    isScanning,
+    error,
+    undoDepth,
+    openFolder,
+    select,
+    next,
+    previous,
+    rate,
+    label,
+    reject,
+    undo,
+  };
+}

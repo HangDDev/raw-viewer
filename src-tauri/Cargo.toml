@@ -1,0 +1,49 @@
+[package]
+name = "raw-viewer"
+version = "1.0.0"
+description = "Fast RAW culling viewer - dual tier previews, lossless XMP writes, clipping overlay"
+authors = ["Raw Viewer contributors"]
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "raw_viewer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-dialog = "2"
+memmap2 = "0.9.12"
+kamadak-exif = "0.6.2"
+lru = "0.19.2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+fast_image_resize = "6.2.0"
+roxmltree = "0.21"
+
+
+[profile.dev]
+opt-level = 2
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# The image pipeline lives in dependencies (zune-jpeg, fast_image_resize). In a
+# plain dev build decoding a 24-60 MP preview takes seconds, which would make
+# `tauri dev` feel broken, so dependencies are always optimized.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

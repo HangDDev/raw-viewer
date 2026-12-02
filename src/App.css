@@ -1,0 +1,1003 @@
+/* Raw Viewer - neutral dark UI */
+
+:root {
+  color-scheme: dark;
+
+  --background: #1e1e1e;
+  --chrome: #252526;
+  --chrome-strong: #2f2f30;
+  --border: #383838;
+  --text: #d4d4d4;
+  --text-dim: #8a8a8a;
+  --accent: #4a9eff;
+  /* Neutral "pressed" state: a saturated accent around the photo would bias the
+     eye while judging white balance, so active controls use graphite instead. */
+  --active-bg: #484b51;
+  --active-text: #f3f4f6;
+  --active-border: #62666e;
+  --sidebar-width: 276px;
+  --status-bar-height: 26px;
+  --filmstrip-height: 112px;
+
+  font-family: "Segoe UI", Inter, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--background);
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(--background);
+}
+
+/* ---------- toolbar ---------- */
+
+.toolbar {
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background-color: var(--chrome);
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar__folder {
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.toolbar__spacer {
+  flex: 0 0 auto;
+  width: 4px;
+}
+
+.toolbar__divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background-color: var(--border);
+}
+
+.toggle {
+  appearance: none;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.toggle:hover {
+  color: var(--text);
+  background-color: #2a2a2c;
+}
+
+.toggle.is-on {
+  border-color: var(--active-border);
+  background-color: var(--active-bg);
+  color: var(--active-text);
+}
+
+.toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.toggle:disabled:hover {
+  background-color: transparent;
+  color: var(--text-dim);
+}
+
+/* Filled graphite variant: the primary action reads stronger than the plain
+   toggles while staying fully neutral (no accent colour). */
+.toggle--solid {
+  background-color: var(--chrome-strong);
+  color: var(--text);
+}
+
+.toggle--solid:hover {
+  background-color: #3a3a3d;
+  color: #ffffff;
+}
+
+.toggle--solid:disabled:hover {
+  background-color: var(--chrome-strong);
+  color: var(--text);
+}
+
+.button {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background-color: var(--chrome-strong);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.button:hover {
+  border-color: #5a5e66;
+}
+
+.button:active {
+  background-color: #3a3a3c;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.button--primary {
+  padding: 9px 22px;
+  font-size: 13px;
+}
+
+/* ---------- workspace ---------- */
+
+.workspace-row {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--background);
+}
+
+/* ---------- inspector sidebar ---------- */
+
+.sidebar {
+  flex: 0 0 var(--sidebar-width);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background-color: var(--chrome);
+  border-left: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+
+/* ---------- viewer ---------- */
+
+.viewer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-color: var(--background);
+  cursor: default;
+  touch-action: none;
+  contain: layout paint;
+}
+
+.viewer--zoomed {
+  cursor: grab;
+}
+
+.viewer--panning {
+  cursor: grabbing;
+}
+
+.viewer__stage {
+  position: relative;
+  transform-origin: center center;
+}
+
+.viewer__image {
+  display: block;
+  max-width: none;
+  max-height: none;
+  -webkit-user-drag: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* The clipping mask lives in the same transformed stage as the photo, so it
+   inherits the exact GPU transform: zoom and pan need no JavaScript and can
+   never drift out of alignment. */
+.viewer__clipping {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+  animation: clipping-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes clipping-blink {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* Only promote the preview to its own composited layer while the user is
+   panning / zooming; keeping a large image permanently composited wastes GPU
+   memory and forces a re-raster on every swap. */
+.viewer--zoomed .viewer__stage,
+.viewer--panning .viewer__stage {
+  will-change: transform;
+}
+
+.viewer__spinner {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: viewer-spin 0.7s linear infinite;
+}
+
+@keyframes viewer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.viewer__error {
+  position: absolute;
+  margin: 0;
+  max-width: 70%;
+  padding: 12px 18px;
+  border: 1px solid #5a2a2a;
+  border-radius: 6px;
+  background-color: rgba(60, 26, 26, 0.92);
+  color: #f0c0c0;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ---------- empty state ---------- */
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.empty-state__title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.empty-state__description {
+  margin: 0 0 8px;
+  max-width: 420px;
+  color: var(--text-dim);
+}
+
+.empty-state__formats,
+.empty-state__shortcuts {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.empty-state__error {
+  margin: 8px 0 0;
+  color: #e88a8a;
+  font-size: 12px;
+}
+
+/* ---------- status bar ---------- */
+
+.status-bar {
+  flex: 0 0 var(--status-bar-height);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  overflow: hidden;
+  background-color: var(--chrome);
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.status-bar__name {
+  max-width: 32vw;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+}
+
+.status-bar__muted {
+  color: var(--text-dim);
+}
+
+.status-bar__spacer {
+  flex: 1 1 auto;
+}
+
+.status-bar__zoom {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-bar__tier {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.status-bar__tier--full {
+  border-color: var(--active-border);
+  background-color: var(--active-bg);
+  color: var(--active-text);
+}
+
+/* ---------- filter panel ---------- */
+
+.filter-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  background-color: #202021;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+/* The chip cluster is the only part allowed to shrink: the expression box keeps
+   a usable width and the counting stays pinned to the right edge. */
+.filter-chips {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-block: 1px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.filter-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-group {
+  margin-right: 2px;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.chip {
+  appearance: none;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: #262628;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.chip:hover {
+  color: var(--text);
+  background-color: #2f2f32;
+}
+
+.chip.is-active {
+  border-color: var(--active-border);
+  background-color: var(--active-bg);
+  color: var(--active-text);
+  font-weight: 600;
+}
+
+.chip.is-dimmed {
+  opacity: 0.5;
+}
+
+.chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.chip__count {
+  color: inherit;
+  opacity: 0.65;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip__dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+}
+
+.chip--colour.is-active .chip__dot {
+  border-color: rgba(0, 0, 0, 0.35);
+}
+
+.filter-join {
+  appearance: none;
+  flex: 0 0 auto;
+  margin: 0 2px;
+  padding: 2px 9px;
+  border: 1px solid var(--active-border);
+  border-radius: 10px;
+  background-color: var(--active-bg);
+  color: var(--active-text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* AND and OR share the neutral fill; the dashes carry the distinction. */
+.filter-join--or {
+  border-style: dashed;
+}
+
+.filter-query {
+  flex: 1 1 200px;
+  min-width: 150px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: #1a1a1b;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.filter-query::placeholder {
+  color: #5b5b5f;
+}
+
+.filter-query:focus {
+  border-color: #6b7078;
+}
+
+.filter-query.is-custom {
+  border-color: var(--active-border);
+  background-color: #26262a;
+}
+
+.filter-query.is-invalid {
+  border-color: #c0762f;
+  background-color: #2a2117;
+}
+
+.filter-mode {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.filter-mode--custom {
+  border-color: var(--active-border);
+  color: var(--text);
+}
+
+.filter-mode--invalid {
+  border-color: #c0762f;
+  color: #e0a34f;
+}
+
+.filter-error {
+  flex: 0 1 auto;
+  max-width: 180px;
+  overflow: hidden;
+  color: #e0a34f;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-shown {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- stars ---------- */
+
+.stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.stars__star {
+  appearance: none;
+  padding: 0 1px;
+  border: 0;
+  background: none;
+  color: #4a4a4d;
+  font-size: 13px;
+  line-height: 1;
+  cursor: default;
+}
+
+.stars__star.is-on {
+  color: #f0b429;
+}
+
+.stars__star.is-interactive {
+  cursor: pointer;
+}
+
+.stars__star.is-interactive:hover {
+  color: #ffd166;
+}
+
+.stars--lg .stars__star {
+  padding: 0 3px;
+  font-size: 30px;
+}
+
+/* ---------- colour labels ---------- */
+
+.labels {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.labels__dot {
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  opacity: 0.35;
+  cursor: default;
+}
+
+.labels__dot.is-active {
+  border-color: rgba(255, 255, 255, 0.7);
+  opacity: 1;
+}
+
+.labels__dot.is-interactive {
+  cursor: pointer;
+}
+
+.labels__dot.is-interactive:hover {
+  opacity: 0.85;
+}
+
+.labels--lg .labels__dot {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- corner HUD (peripheral rating feedback) ---------- */
+
+.hud {
+  position: absolute;
+  top: 14px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background-color: rgba(20, 20, 22, 0.82);
+  pointer-events: none;
+  animation: hud-pop 0.18s ease-out;
+}
+
+.hud__label {
+  padding: 2px 10px;
+  border-radius: 4px;
+  color: #101010;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@keyframes hud-pop {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* ---------- toasts ---------- */
+
+.toasts {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: rgba(30, 30, 32, 0.95);
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.toast--error {
+  border-color: #7a3a3a;
+  color: #f3c0c0;
+}
+
+/* ---------- histogram panel ---------- */
+
+.histogram {
+  display: block;
+  width: 100%;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: none;
+}
+
+.histogram__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.histogram__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.histogram__tier {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 10.5px;
+}
+
+.histogram__tier--full {
+  border-color: var(--active-border);
+  background-color: var(--active-bg);
+  color: var(--active-text);
+}
+
+.histogram__spacer {
+  flex: 1 1 auto;
+}
+
+.histogram__close {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.histogram__close:hover {
+  background-color: #2f2f32;
+  color: var(--text);
+}
+
+.histogram__canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 504 / 202;
+  border-radius: 4px;
+}
+
+.histogram__stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.histogram__high {
+  color: #ff6b6b;
+}
+
+.histogram__low {
+  color: #6ba7ff;
+}
+
+.histogram__busy {
+  color: var(--text-dim);
+}
+
+.histogram__error {
+  margin: 6px 0 0;
+  color: #e0a34f;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+/* ---------- shooting parameters ---------- */
+
+.exif {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exif__header {
+  display: flex;
+  align-items: center;
+}
+
+.exif__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.exif__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.exif__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.exif__label {
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.exif__value {
+  overflow: hidden;
+  color: #f3f4f6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exif__marks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* ---------- filmstrip handle ---------- */
+
+/* Lightroom style tab: straddles the top edge while open and floats just above
+   the status bar while closed, so the strip itself never needs a toolbar slot. */
+.filmstrip-handle {
+  position: absolute;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background-color: rgba(62, 64, 70, 0.72);
+  color: rgba(243, 244, 246, 0.8);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  transform: translateX(-50%);
+  backdrop-filter: blur(6px);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.filmstrip-handle:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  background-color: rgba(88, 91, 99, 0.88);
+  color: #ffffff;
+}
+
+.filmstrip-handle__arrow {
+  display: block;
+  transform: translateY(-0.5px);
+}
+
+.filmstrip-handle.is-open {
+  bottom: calc(var(--status-bar-height) + var(--filmstrip-height) - 7px);
+}
+
+.filmstrip-handle:not(.is-open) {
+  bottom: calc(var(--status-bar-height) + 3px);
+}
+
+/* ---------- filmstrip ---------- */
+
+.filmstrip {
+  flex: 0 0 var(--filmstrip-height);
+  border-top: 1px solid var(--border);
+  background-color: #202021;
+}
+
+.filmstrip__scroller {
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.filmstrip__track {
+  position: relative;
+  height: 100%;
+  min-width: 100%;
+}
+
+.filmstrip__item {
+  position: absolute;
+  top: 8px;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  background-color: #101011;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.filmstrip__item:hover {
+  border-color: #6a6a6e;
+  opacity: 1;
+}
+
+/* The current frame has to jump out of a few hundred burst shots. */
+.filmstrip__item.is-current {
+  border-color: #ffffff;
+  opacity: 1;
+}
+
+.filmstrip__thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.filmstrip__placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #232325, #1a1a1c);
+}
+
+.filmstrip__stars {
+  position: absolute;
+  left: 4px;
+  bottom: 5px;
+  color: #f0b429;
+  font-size: 9px;
+  letter-spacing: -1px;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.filmstrip__label {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+}
+
+.status-bar__mode {
+  min-width: 68px;
+  text-align: right;
+}
+
