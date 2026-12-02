@@ -1,6 +1,14 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 
-import type { ImageInfo, PhotoEntry, PhotoMeta, RawSensorAnalysis, ThumbMeta, ThumbPayload } from "./types";
+import type {
+  ImageInfo,
+  PhotoEditor,
+  PhotoEntry,
+  PhotoMeta,
+  RawSensorAnalysis,
+  ThumbMeta,
+  ThumbPayload,
+} from "./types";
 
 /** Must match `PREVIEW_SCHEME` in `src-tauri/src/lib.rs`. */
 const PREVIEW_PROTOCOL = "preview";
@@ -107,6 +115,26 @@ export function rejectDepth(): Promise<number> {
  */
 export function analyzeRawSensor(path: string): Promise<RawSensorAnalysis> {
   return invoke<RawSensorAnalysis>("analyze_raw_sensor", { path });
+}
+
+/**
+ * Lists the photo editors installed on this machine.
+ *
+ * Only Windows can answer; elsewhere the list is empty and the UI offers the
+ * system default program instead. Runs once per session.
+ */
+export function detectPhotoEditors(): Promise<PhotoEditor[]> {
+  return invoke<PhotoEditor[]>("detect_photo_editors");
+}
+
+/**
+ * Hands photos to a photo editor, or to the system default program when
+ * `editorPath` is `null`.
+ *
+ * Resolves with the number of files that were handed over.
+ */
+export function openInEditor(paths: string[], editorPath: string | null): Promise<number> {
+  return invoke<number>("open_in_editor", { paths, editorPath });
 }
 
 /**

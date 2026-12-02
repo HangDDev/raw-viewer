@@ -89,6 +89,13 @@ export interface PhotoLibrary {
   undo: () => void;
   /** Loads the geometry / EXIF of one photo once (dedupe by path). */
   ensureInfo: (path: string) => void;
+  /**
+   * Resolves once every pending rating / label write has reached the disk.
+   *
+   * Used before handing files to a photo editor, which may read the sidecars
+   * immediately after opening them.
+   */
+  flushMarks: () => Promise<void>;
 }
 
 function clampIndex(value: number, length: number): number {
@@ -125,6 +132,14 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
   const [selectRequest, setSelectRequest] = useState<string | null>(null);
   /** Paths whose geometry has already been requested (dedupe). */
   const infoRequests = useRef<Set<string>>(new Set());
+  /** Sidecar writes still in flight, awaited by `flushMarks`. */
+  const pendingWrites = useRef<Set<Promise<unknown>>>(new Set());
+
+  /** Remembers a sidecar write so a later `flushMarks` can wait for it. */
+  const trackWrite = useCallback((task: Promise<unknown>) => {
+    pendingWrites.current.add(task);
+    void task.then(() => pendingWrites.current.delete(task));
+  }, []);
 
   const visible = useMemo(
     () => photos.filter((photo) => evaluateFilter(filter.ast, photo)),
@@ -287,7 +302,7 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
 
       patchPhoto(target, { rating: clamped });
 
-      void setRating(target, clamped)
+      const write = setRating(target, clamped)
         .then((meta) => {
           setPhotos((list) =>
             list.map((item) =>
@@ -304,8 +319,10 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           patchPhoto(target, { rating: previous });
           notify(`星等寫入失敗：${describe(cause)}`, "error");
         });
+
+      trackWrite(write);
     },
-    [filter, notify, patchPhoto, resolveTarget],
+    [filter, notify, patchPhoto, resolveTarget, trackWrite],
   );
 
   const label = useCallback(
@@ -318,7 +335,7 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
 
       patchPhoto(target, { label: nextLabel });
 
-      void setLabel(target, nextLabel)
+      const write = setLabel(target, nextLabel)
         .then((meta) => {
           setPhotos((list) =>
             list.map((item) =>
@@ -335,8 +352,10 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           patchPhoto(target, { label: previous });
           notify(`顏色標籤寫入失敗：${describe(cause)}`, "error");
         });
+
+      trackWrite(write);
     },
-    [filter, notify, patchPhoto, resolveTarget],
+    [filter, notify, patchPhoto, resolveTarget, trackWrite],
   );
 
   const reject = useCallback(
@@ -413,6 +432,17 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     ensureInfo(activePath);
   }, [activePath, ensureInfo]);
 
+  /**
+   * Awaits every sidecar write still in flight, plus anything queued while
+   * waiting, so an editor opening the files sees the final stars and labels.
+   */
+  const flushMarks = useCallback(async () => {
+    while (pendingWrites.current.size > 0) {
+      const pending = [...pendingWrites.current];
+      await Promise.all(pending.map((task) => task.catch(() => undefined)));
+    }
+  }, []);
+
   return {
     folder,
     photos,
@@ -440,5 +470,6 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     reject,
     undo,
     ensureInfo,
+    flushMarks,
   };
 }

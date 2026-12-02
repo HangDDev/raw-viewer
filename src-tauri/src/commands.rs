@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::cache::{AppState, CacheStats, ImageInfo};
+use crate::editors::{self, PhotoEditor};
 use crate::raw_analysis::{self, RawAnalysisCache, RawSensorAnalysis};
 use crate::scanner::{self, PhotoEntry};
 use crate::thumb_cache::ThumbEntry;
@@ -238,4 +239,75 @@ pub async fn analyze_raw_sensor(
     })
     .await
     .map_err(|error| format!("raw analysis task failed: {error}"))?
+}
+
+/// Lists the photo editors installed on this machine.
+///
+/// Windows reads the `App Paths` registry keys plus the usual install folders;
+/// every other platform reports an empty list and the UI offers the system
+/// default program instead.
+#[tauri::command]
+pub async fn detect_photo_editors() -> Result<Vec<PhotoEditor>, String> {
+    tauri::async_runtime::spawn_blocking(editors::detect)
+        .await
+        .map_err(|error| format!("editor detection task failed: {error}"))
+}
+
+/// Hands photos to a photo editor, or to the system default program.
+///
+/// Returns how many files were handed over. The editor is spawned and never
+/// awaited, so a slow editor cannot stall the viewer.
+#[tauri::command]
+pub async fn open_in_editor(
+    app: AppHandle,
+    paths: Vec<String>,
+    editor_path: Option<String>,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+
+        let files: Vec<PathBuf> = editors::normalize_paths(&paths)
+            .into_iter()
+            .filter(|path| path.is_file())
+            .collect();
+
+        if files.is_empty() {
+            return Err("沒有可送出的照片".to_string());
+        }
+
+        if let Some(editor) = editor_path {
+            let editor = PathBuf::from(editor);
+            if !editor.is_file() {
+                return Err(format!("找不到修圖程式：{}", editor.display()));
+            }
+            return editors::launch(&editor, &files);
+        }
+
+        // System default: the file association decides. Files are opened one by
+        // one so a single failure cannot abort the whole batch.
+        let mut opened = 0usize;
+        let mut first_error: Option<String> = None;
+
+        for file in &files {
+            match app
+                .opener()
+                .open_path(file.to_string_lossy().into_owned(), None::<&str>)
+            {
+                Ok(()) => opened += 1,
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error.to_string());
+                    }
+                }
+            }
+        }
+
+        if opened == 0 {
+            return Err(first_error.unwrap_or_else(|| "無法開啟檔案".to_string()));
+        }
+
+        Ok(opened)
+    })
+    .await
+    .map_err(|error| format!("editor task failed: {error}"))?
 }

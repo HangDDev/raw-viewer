@@ -53,3 +53,7 @@ strip = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+
+# Registry access for detecting installed photo editors (App Paths lookup).
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

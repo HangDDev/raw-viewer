@@ -93,3 +93,29 @@ export interface RawSensorAnalysis {
   /** How long the raw decode took, in milliseconds. */
   decodeMs: number;
 }
+
+/** A photo editor installed on this machine. */
+export interface PhotoEditor {
+  /** Stable identifier, e.g. `lightroom-classic`. */
+  id: string;
+  /** Name shown in the send menu. */
+  name: string;
+  /** Absolute path of the executable. */
+  path: string;
+}
+
+export type EditorChoiceKind = "detected" | "custom" | "system";
+
+/** Remembered send target, persisted in `localStorage`. */
+export interface EditorChoice {
+  kind: EditorChoiceKind;
+  /** Set for `detected` choices only. */
+  id: string | null;
+  /** Shown in the menu and in the toast. */
+  name: string;
+  /** Executable path; `null` means "system default program". */
+  path: string | null;
+}
+
+/** What one send action covers. */
+export type SendScope = "current" | "keepers";
