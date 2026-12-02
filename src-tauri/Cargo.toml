@@ -30,6 +30,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 fast_image_resize = "6.2.0"
 roxmltree = "0.21"
 tauri-plugin-process = "2"
+# Pure Rust RAW decoding for the on-demand sensor analysis (LGPL-2.1, see LICENSE).
+rawler = { version = "0.8", default-features = false }
 
 
 [profile.dev]

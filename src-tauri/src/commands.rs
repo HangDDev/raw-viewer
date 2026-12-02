@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::cache::{AppState, CacheStats, ImageInfo};
+use crate::raw_analysis::{self, RawAnalysisCache, RawSensorAnalysis};
 use crate::scanner::{self, PhotoEntry};
 use crate::thumb_cache::ThumbEntry;
 use crate::thumbs::{self, FrameItem};
@@ -204,4 +205,37 @@ pub async fn undo_reject(app: AppHandle) -> Result<Option<PhotoEntry>, String> {
 #[tauri::command]
 pub async fn reject_depth(state: State<'_, AppState>) -> Result<usize, String> {
     Ok(state.rejects.depth())
+}
+
+/// Decodes the raw mosaic and returns the linear sensor histograms.
+///
+/// Only runs when the user opens the sensor panel, so normal browsing never
+/// pays for a 0.4 - 1.5 s decode. Results are cached per path and a single
+/// decode runs at a time (~90 MB transient for 45 MP).
+#[tauri::command]
+pub async fn analyze_raw_sensor(
+    app: AppHandle,
+    path: String,
+) -> Result<RawSensorAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let file = PathBuf::from(&path);
+        let key = RawAnalysisCache::key(&file).unwrap_or_else(|| path.clone());
+
+        if let Some(cached) = state.raw.get(&key) {
+            return Ok((*cached).clone());
+        }
+
+        let _guard = state.raw.decode_guard();
+        // A second request may have filled the cache while we waited.
+        if let Some(cached) = state.raw.get(&key) {
+            return Ok((*cached).clone());
+        }
+
+        let analysis = raw_analysis::analyse(&file)?;
+        state.raw.insert(key, Arc::new(analysis.clone()));
+        Ok(analysis)
+    })
+    .await
+    .map_err(|error| format!("raw analysis task failed: {error}"))?
 }

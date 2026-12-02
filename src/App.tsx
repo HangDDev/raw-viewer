@@ -17,6 +17,7 @@ import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Viewer } from "./components/Viewer";
 import type { RenderTier } from "./components/Viewer";
 import type { AnalysisState } from "./hooks/useImageAnalysis";
+import { useRawSensorAnalysis } from "./hooks/useRawSensorAnalysis";
 import { useCompareMode } from "./hooks/useCompareMode";
 import { usePhotoLibrary } from "./hooks/usePhotoLibrary";
 import { usePreloader } from "./hooks/usePreloader";
@@ -141,6 +142,9 @@ function App() {
     : undefined;
 
   const focusedPhoto = compareEnabled ? (compareFocus === "left" ? compareAnchor : current) : current;
+
+  // On-demand sensor analysis: nothing is decoded until the panel is on (R).
+  const rawSensor = useRawSensorAnalysis(focusedPhoto?.path ?? null);
 
   const [analysis, setAnalysis] = useState<{ state: AnalysisState; tier: RenderTier } | null>(null);
 
@@ -301,6 +305,12 @@ function App() {
           event.preventDefault();
           togglePeaking();
           break;
+        case "KeyR":
+          event.preventDefault();
+          // The sensor curve lives in the sidebar, so make sure it is open.
+          if (!inspector) toggleInspector();
+          rawSensor.toggle();
+          break;
         default:
           // `KeyZ` (fit / 100%) is handled by the viewer.
           break;
@@ -321,9 +331,11 @@ function App() {
     dismissUpdate,
     handleLabel,
     handleRate,
+    inspector,
     next,
     openNewFolder,
     previous,
+    rawSensor.toggle,
     reject,
     resetFilter,
     select,
@@ -519,6 +531,15 @@ function App() {
               state={analysis?.state ?? EMPTY_ANALYSIS}
               tier={analysis?.tier ?? "fast"}
               onHide={toggleInspector}
+              raw={{
+                enabled: rawSensor.enabled,
+                data: rawSensor.data,
+                loading: rawSensor.loading,
+                error: rawSensor.error,
+                ev: rawSensor.ev,
+                onEvChange: rawSensor.setEv,
+                onToggle: rawSensor.toggle,
+              }}
             />
             <ExifCard photo={focusedPhoto} info={infos[focusedPhoto.path] ?? null} />
           </aside>

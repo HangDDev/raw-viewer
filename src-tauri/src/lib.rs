@@ -7,6 +7,7 @@
 mod cache;
 mod commands;
 pub mod preview;
+pub mod raw_analysis;
 mod reject;
 mod scanner;
 mod scheduler;
@@ -161,7 +162,8 @@ pub fn run() {
             commands::set_label,
             commands::reject_photo,
             commands::undo_reject,
-            commands::reject_depth
+            commands::reject_depth,
+            commands::analyze_raw_sensor
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

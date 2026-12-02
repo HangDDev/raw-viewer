@@ -14,6 +14,7 @@ use lru::LruCache;
 use serde::Serialize;
 
 use crate::preview::{self, Tier};
+use crate::raw_analysis::RawAnalysisCache;
 use crate::reject::RejectStack;
 use crate::scheduler::PrefetchScheduler;
 use crate::thumb_cache::ThumbCache;
@@ -83,6 +84,8 @@ pub struct AppState {
     pub xmp: XmpStore,
     /// Undo stack of rejected photos.
     pub rejects: RejectStack,
+    /// On-demand sensor analysis (only touched when the user asks for it).
+    pub raw: RawAnalysisCache,
 }
 
 impl AppState {
@@ -93,6 +96,7 @@ impl AppState {
             scheduler: PrefetchScheduler::new(),
             xmp: XmpStore::new(),
             rejects: RejectStack::new(),
+            raw: RawAnalysisCache::new(),
         }
     }
 }

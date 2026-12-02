@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 
-import type { ImageInfo, PhotoEntry, PhotoMeta, ThumbMeta, ThumbPayload } from "./types";
+import type { ImageInfo, PhotoEntry, PhotoMeta, RawSensorAnalysis, ThumbMeta, ThumbPayload } from "./types";
 
 /** Must match `PREVIEW_SCHEME` in `src-tauri/src/lib.rs`. */
 const PREVIEW_PROTOCOL = "preview";
@@ -97,6 +97,16 @@ export function undoReject(): Promise<PhotoEntry | null> {
 /** How many reject operations can still be undone. */
 export function rejectDepth(): Promise<number> {
   return invoke<number>("reject_depth");
+}
+
+/**
+ * Decodes the raw mosaic and returns its linear sensor histograms.
+ *
+ * Only used when the sensor panel is open: a 45 MP decode takes 0.4 - 1.5 s,
+ * so the normal browsing path must never call this.
+ */
+export function analyzeRawSensor(path: string): Promise<RawSensorAnalysis> {
+  return invoke<RawSensorAnalysis>("analyze_raw_sensor", { path });
 }
 
 /**

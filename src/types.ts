@@ -63,3 +63,33 @@ export interface ThumbPayload {
   generated: boolean;
   blob: Blob;
 }
+
+/**
+ * Linear sensor histograms of one raw file, as returned by `analyze_raw_sensor`.
+ *
+ * Counts are WB neutral (black level subtracted, divided by the white level
+ * span), so clipping and headroom describe the sensor itself.
+ */
+export interface RawSensorAnalysis {
+  /** False for JPEG/PNG and for raw containers the decoder cannot read. */
+  isRaw: boolean;
+  /** False when the sensor is not a single plane Bayer layout. */
+  supported: boolean;
+  width: number;
+  height: number;
+  sampledPixels: number;
+  /** Sampling stride: 2 normally, 4 above 60 MP. */
+  step: number;
+  blackLevels: number[];
+  whiteLevels: number[];
+  /** White balance as encoded in the file (RGBE order). */
+  wbCoeffs: number[];
+  /** 1024 linear bins, 0 = black, last bin = white or above. */
+  linearRed: number[];
+  linearGreen: number[];
+  linearBlue: number[];
+  /** Samples that reached the white level, per channel. */
+  overflow: number[];
+  /** How long the raw decode took, in milliseconds. */
+  decodeMs: number;
+}
