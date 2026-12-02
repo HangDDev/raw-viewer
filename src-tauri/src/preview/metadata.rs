@@ -25,22 +25,41 @@ pub struct Shooting {
 }
 
 impl Shooting {
-    /// `1/250`, `2` (whole seconds) or `1.3`.
+    /// Formats `ExposureTime` the way a camera displays it.
+    ///
+    /// Cameras write the value as an arbitrary rational (`1/250`, but also
+    /// `10/2500` or `10/40000`), so the decision is made on the resulting
+    /// seconds instead of on `numerator == 1`:
+    ///
+    /// * `>= 1s`    -> `2`, `1.3`
+    /// * `0.3s..1s` -> `0.3`, `0.5`, `0.8`
+    /// * `< 0.3s`   -> `1/250`, `1/4000` (reciprocal, rounded)
     pub fn exposure_label(&self) -> Option<String> {
         let (numerator, denominator) = self.exposure?;
         if numerator == 0 || denominator == 0 {
             return None;
         }
-        if denominator == 1 {
-            return Some(numerator.to_string());
+
+        let seconds = f64::from(numerator) / f64::from(denominator);
+
+        if seconds >= 1.0 {
+            // Whole seconds stay bare ("2"); anything else keeps one decimal.
+            let rounded = seconds.round();
+            if (seconds - rounded).abs() < 1e-9 {
+                return Some(format!("{}", rounded as u64));
+            }
+            return Some(format!("{seconds:.1}"));
         }
-        if numerator == 1 {
-            return Some(format!("1/{denominator}"));
+
+        if seconds >= 0.3 {
+            // Camera convention for the slow end: 0.3s, 0.4s, 0.5s, 0.8s.
+            return Some(format!("{seconds:.1}"));
         }
-        Some(format!(
-            "{:.1}",
-            f64::from(numerator) / f64::from(denominator)
-        ))
+
+        // Anything faster is shown as a fraction, which also fixes non unit
+        // numerators like 10/2500 and 10/40000 (they used to become "0.0").
+        let divisor = (f64::from(denominator) / f64::from(numerator)).round();
+        Some(format!("1/{}", divisor as u64))
     }
 }
 
@@ -267,6 +286,37 @@ mod tests {
 
         shooting.exposure = Some((0, 0));
         assert_eq!(shooting.exposure_label(), None);
+    }
+
+    #[test]
+    fn exposure_labels_normalise_non_unit_rationals() {
+        // Cameras store 1/250 as 10/2500 and 1/4000 as 10/40000; deciding on
+        // `numerator == 1` used to round every one of those to "0.0".
+        let cases: [(u32, u32, Option<&str>); 11] = [
+            (1, 250, Some("1/250")),
+            (10, 2500, Some("1/250")),
+            (10, 40000, Some("1/4000")),
+            (1, 8000, Some("1/8000")),
+            (4, 10, Some("0.4")),
+            (1, 2, Some("0.5")),
+            (8, 10, Some("0.8")),
+            (2, 1, Some("2")),
+            (13, 10, Some("1.3")),
+            (1, 1, Some("1")),
+            (0, 1, None),
+        ];
+
+        for (numerator, denominator, expected) in cases {
+            let shooting = Shooting {
+                exposure: Some((numerator, denominator)),
+                ..Shooting::default()
+            };
+            assert_eq!(
+                shooting.exposure_label().as_deref(),
+                expected,
+                "{numerator}/{denominator} must format the way the camera shows it"
+            );
+        }
     }
 
     #[test]
