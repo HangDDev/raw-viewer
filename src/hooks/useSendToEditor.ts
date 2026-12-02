@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { open } from "@tauri-apps/plugin-dialog";
 
-import { detectPhotoEditors, openInEditor } from "../api";
+import { countSelectedPhotos, detectPhotoEditors, openInEditor, restoreSelectedPhotos } from "../api";
 import {
   SYSTEM_CHOICE,
   customChoice,
-  keeperCount,
+  isLightroomTarget,
   parseStoredChoice,
+  parseStoredScope,
   pickSendPaths,
   resolveChoice,
+  restoreToast,
   sendToast,
 } from "../editorChoice";
 import type { Notice } from "./usePhotoLibrary";
@@ -38,44 +40,49 @@ function writeRaw(key: string, value: string): void {
   }
 }
 
-function readScope(): SendScope {
-  return readRaw(SCOPE_KEY) === "keepers" ? "keepers" : "current";
-}
-
 export interface SendToEditor {
   /** Editors detected on this machine (empty off Windows or without any). */
   editors: PhotoEditor[];
   /** Remembered target, already validated against the detection result. */
   choice: EditorChoice;
   scope: SendScope;
-  /** Photos rated ≥ 4★ in the current list. */
-  keepers: number;
+  /** Photos a batch send would include right now. */
+  total: number;
+  /** Photos waiting in `_Selected`; 0 disables the restore entry. */
+  staged: number;
   busy: boolean;
   send: (currentPath: string | null, currentName: string | null) => Promise<void>;
   choose: (choice: EditorChoice) => void;
   setScope: (scope: SendScope) => void;
   pickCustom: () => Promise<void>;
+  restore: () => Promise<void>;
+  /** Re-reads the `_Selected` count (called whenever the menu opens). */
+  refreshStaged: () => void;
 }
 
 interface Options {
-  /** The currently visible photos: keepers are counted inside this list. */
+  /** Every kept photo of the folder; rejected ones already left the list. */
   photos: PhotoEntry[];
+  folder: string | null;
   notify: Notice;
   /** Awaited before sending, so every star and label is on disk first. */
   flushMarks: () => Promise<void>;
+  /** Re-scans the folder after files moved in or out. */
+  onChanged: () => void | Promise<void>;
 }
 
 /**
  * One-click hand-off to a photo editor.
  *
- * Detection runs once per session, the chosen target and scope are remembered,
- * and every send waits for the pending XMP writes so the editor never opens a
- * file with stale metadata.
+ * Detection runs once per session and the chosen target and scope are
+ * remembered. Lightroom Classic imports a folder instead of a file list, so its
+ * batch is staged into `<folder>/_Selected` first and can be restored later.
  */
-export function useSendToEditor({ photos, notify, flushMarks }: Options): SendToEditor {
+export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged }: Options): SendToEditor {
   const [editors, setEditors] = useState<PhotoEditor[]>([]);
   const [choice, setChoice] = useState<EditorChoice | null>(null);
-  const [scope, setScopeState] = useState<SendScope>(readScope);
+  const [scope, setScopeState] = useState<SendScope>(() => parseStoredScope(readRaw(SCOPE_KEY)));
+  const [staged, setStaged] = useState(0);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -98,6 +105,18 @@ export function useSendToEditor({ photos, notify, flushMarks }: Options): SendTo
       cancelled = true;
     };
   }, []);
+
+  const refreshStaged = useCallback(() => {
+    if (!folder) {
+      setStaged(0);
+      return;
+    }
+    void countSelectedPhotos(folder)
+      .then(setStaged)
+      .catch(() => setStaged(0));
+  }, [folder]);
+
+  useEffect(refreshStaged, [refreshStaged]);
 
   const choose = useCallback((next: EditorChoice) => {
     setChoice(next);
@@ -132,7 +151,7 @@ export function useSendToEditor({ photos, notify, flushMarks }: Options): SendTo
 
       const paths = pickSendPaths(photos, currentPath, scope);
       if (paths.length === 0) {
-        notify(scope === "keepers" ? "目前沒有 4★ 以上的精選照片" : "尚未選擇照片");
+        notify(scope === "all" ? "目前沒有可送出的照片" : "尚未選擇照片");
         return;
       }
 
@@ -143,8 +162,22 @@ export function useSendToEditor({ photos, notify, flushMarks }: Options): SendTo
         // Stars and labels are written in the background; let them land first.
         await flushMarks();
 
-        const count = await openInEditor(paths, effective.kind === "system" ? null : effective.path);
-        notify(sendToast({ scope, count, editor: effective.name, firstName: currentName }));
+        // Lightroom gets a staged folder, everything else a plain file list.
+        const stage = isLightroomTarget(effective);
+        const count = await openInEditor(
+          paths,
+          effective.kind === "system" ? null : effective.path,
+          stage,
+        );
+
+        notify(
+          sendToast({ scope, count, editor: effective.name, firstName: currentName, staged: stage }),
+        );
+
+        if (stage) {
+          refreshStaged();
+          await onChanged();
+        }
       } catch (cause) {
         notify(`送修失敗：${describe(cause)}`, "error");
       } finally {
@@ -152,20 +185,48 @@ export function useSendToEditor({ photos, notify, flushMarks }: Options): SendTo
         setBusy(false);
       }
     },
-    [effective.kind, effective.name, effective.path, flushMarks, notify, photos, scope],
+    [
+      effective,
+      flushMarks,
+      notify,
+      onChanged,
+      photos,
+      refreshStaged,
+      scope,
+    ],
   );
 
-  const keepers = useMemo(() => keeperCount(photos), [photos]);
+  const restore = useCallback(async () => {
+    if (!folder || busyRef.current) return;
+
+    busyRef.current = true;
+    setBusy(true);
+
+    try {
+      const count = await restoreSelectedPhotos(folder);
+      notify(count > 0 ? restoreToast(count) : "沒有需要還原的照片");
+      refreshStaged();
+      if (count > 0) await onChanged();
+    } catch (cause) {
+      notify(`還原失敗：${describe(cause)}`, "error");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [folder, notify, onChanged, refreshStaged]);
 
   return {
     editors,
     choice: effective,
     scope,
-    keepers,
+    total: photos.length,
+    staged,
     busy,
     send,
     choose,
     setScope,
     pickCustom,
+    restore,
+    refreshStaged,
   };
 }

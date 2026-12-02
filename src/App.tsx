@@ -99,6 +99,7 @@ function App() {
     undo,
     ensureInfo,
     flushMarks,
+    refresh,
   } = usePhotoLibrary(push);
 
   const {
@@ -151,7 +152,13 @@ function App() {
   const rawSensor = useRawSensorAnalysis(focusedPhoto?.path ?? null);
 
   // One-click hand-off to Lightroom / Photoshop: detection, memory, sending.
-  const sendToEditor = useSendToEditor({ photos: visible, notify: push, flushMarks });
+  const sendToEditor = useSendToEditor({
+    photos,
+    folder,
+    notify: push,
+    flushMarks,
+    onChanged: refresh,
+  });
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -485,13 +492,17 @@ function App() {
           editors={sendToEditor.editors}
           choice={sendToEditor.choice}
           scope={sendToEditor.scope}
-          keepers={sendToEditor.keepers}
+          total={sendToEditor.total}
+          filtered={visible.length}
+          staged={sendToEditor.staged}
           busy={sendToEditor.busy}
-          disabled={visible.length === 0}
+          disabled={photos.length === 0}
           onSend={() => void sendToEditor.send(focusedPhoto?.path ?? null, focusedPhoto?.name ?? null)}
           onChoose={sendToEditor.choose}
           onScope={sendToEditor.setScope}
           onPickCustom={() => void sendToEditor.pickCustom()}
+          onRestore={() => void sendToEditor.restore()}
+          onOpenMenu={sendToEditor.refreshStaged}
         />
       </header>
 

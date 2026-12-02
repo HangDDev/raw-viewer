@@ -96,6 +96,8 @@ export interface PhotoLibrary {
    * immediately after opening them.
    */
   flushMarks: () => Promise<void>;
+  /** Re-reads the folder after files were moved by the send / restore action. */
+  refresh: () => Promise<void>;
 }
 
 function clampIndex(value: number, length: number): number {
@@ -443,6 +445,29 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     }
   }, []);
 
+  /**
+   * Re-lists the folder after another feature moved files in or out.
+   *
+   * The index keeps its place unless the current photo left the folder, in
+   * which case the neighbour that took its slot is shown instead.
+   */
+  const refresh = useCallback(async () => {
+    if (!folder) return;
+
+    try {
+      const entries = await listImages(folder);
+      const currentPath = visible[index]?.path ?? null;
+      setPhotos(entries);
+
+      if (!currentPath || !entries.some((photo) => photo.path === currentPath)) {
+        const nextVisible = entries.filter((photo) => evaluateFilter(filter.ast, photo));
+        setIndex((current) => clampIndex(current, nextVisible.length));
+      }
+    } catch {
+      /* a failed rescan keeps the current list */
+    }
+  }, [filter.ast, folder, index, visible]);
+
   return {
     folder,
     photos,
@@ -471,5 +496,6 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
     undo,
     ensureInfo,
     flushMarks,
+    refresh,
   };
 }

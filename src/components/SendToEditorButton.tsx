@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { SYSTEM_CHOICE, detectedChoice } from "../editorChoice";
+import "./SendToEditorButton.css";
+
+import { SELECTED_FOLDER, SYSTEM_CHOICE, detectedChoice } from "../editorChoice";
 import type { EditorChoice, PhotoEditor, SendScope } from "../types";
 
 interface SendToEditorButtonProps {
@@ -8,14 +10,21 @@ interface SendToEditorButtonProps {
   editors: PhotoEditor[];
   choice: EditorChoice;
   scope: SendScope;
-  /** Photos rated ≥ 4★ in the current list. */
-  keepers: number;
+  /** Photos a batch send would include right now. */
+  total: number;
+  /** Photos left after filtering, shown as a hint when it differs. */
+  filtered: number;
+  /** Photos waiting in `_Selected`; 0 disables the restore entry. */
+  staged: number;
   busy: boolean;
   disabled: boolean;
   onSend: () => void;
   onChoose: (choice: EditorChoice) => void;
   onScope: (scope: SendScope) => void;
   onPickCustom: () => void;
+  onRestore: () => void;
+  /** Called when the menu opens, so the staged count is fresh. */
+  onOpenMenu: () => void;
 }
 
 /**
@@ -26,13 +35,17 @@ export function SendToEditorButton({
   editors,
   choice,
   scope,
-  keepers,
+  total,
+  filtered,
+  staged,
   busy,
   disabled,
   onSend,
   onChoose,
   onScope,
   onPickCustom,
+  onRestore,
+  onOpenMenu,
 }: SendToEditorButtonProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -60,14 +73,20 @@ export function SendToEditorButton({
 
   const close = useCallback(() => setOpen(false), []);
 
-  const scopeLabel = scope === "keepers" ? `全部精選片（${keepers} 張）` : "目前照片";
+  const scopeLabel = scope === "all" ? `全部未隔離照片（${total} 張）` : "目前照片";
   const title = `${scopeLabel} → ${choice.name}`;
 
   return (
-    <div className="send" ref={rootRef}>
+    <div
+      className="send-split"
+      ref={rootRef}
+      // Inline fallback: the split button must keep its own stacking context even
+      // if a stylesheet ever fails to load.
+      style={{ position: "relative", display: "inline-flex" }}
+    >
       <button
         type="button"
-        className="send__main"
+        className="send-split__main"
         disabled={disabled || busy}
         onClick={onSend}
         title={`${title}：送出前會先寫入星等與色標`}
@@ -76,19 +95,52 @@ export function SendToEditorButton({
       </button>
       <button
         type="button"
-        className="send__caret"
+        className="send-split__caret"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="送修選項"
         title="送修選項：範圍與目標程式"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          // A side effect must not run inside a state updater: refresh outside.
+          if (next) onOpenMenu();
+        }}
       >
         ▾
       </button>
 
       {open ? (
-        <div className="send-menu" role="menu" aria-label="送修選項">
+        <div
+          className="send-menu"
+          role="menu"
+          aria-label="送修選項"
+          // Inline fallback so the panel always floats instead of reflowing the
+          // toolbar, whatever the stylesheet does.
+          style={{
+            position: "absolute",
+            top: "calc(100% + 6px)",
+            right: 0,
+            zIndex: 999,
+            minWidth: "240px",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
           <p className="send-menu__label">送修範圍</p>
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={scope === "all"}
+            className={`send-menu__item${scope === "all" ? " is-active" : ""}`}
+            onClick={() => {
+              onScope("all");
+              close();
+            }}
+          >
+            全部未隔離照片
+            <span className="send-menu__count">{total} 張</span>
+          </button>
           <button
             type="button"
             role="menuitemradio"
@@ -101,19 +153,11 @@ export function SendToEditorButton({
           >
             目前照片
           </button>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={scope === "keepers"}
-            className={`send-menu__item${scope === "keepers" ? " is-active" : ""}`}
-            onClick={() => {
-              onScope("keepers");
-              close();
-            }}
-          >
-            全部精選片
-            <span className="send-menu__count">≥ 4★ · {keepers} 張</span>
-          </button>
+          {scope === "all" && filtered !== total ? (
+            <p className="send-menu__hint">
+              目前篩選顯示 {filtered} 張，送出仍包含全部 {total} 張
+            </p>
+          ) : null}
 
           <div className="send-menu__sep" />
 
@@ -167,6 +211,27 @@ export function SendToEditorButton({
             選擇其他程式 (.exe)…
           </button>
           {choice.kind === "custom" ? <p className="send-menu__hint">目前：{choice.name}</p> : null}
+
+          <div className="send-menu__sep" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className="send-menu__item send-menu__item--action"
+            disabled={staged === 0}
+            title={
+              staged === 0
+                ? `目前 ${SELECTED_FOLDER} 裡沒有照片`
+                : `把 ${SELECTED_FOLDER} 裡的 ${staged} 張照片搬回原資料夾`
+            }
+            onClick={() => {
+              onRestore();
+              close();
+            }}
+          >
+            還原 {SELECTED_FOLDER} 照片回原資料夾
+            <span className="send-menu__count">{staged > 0 ? `${staged} 張` : "—"}</span>
+          </button>
         </div>
       ) : null}
     </div>

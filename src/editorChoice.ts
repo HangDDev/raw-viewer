@@ -7,8 +7,8 @@
 
 import type { EditorChoice, PhotoEditor, PhotoEntry, SendScope } from "./types";
 
-/** Photos at or above this rating take part in a batch send. */
-export const KEEPER_MIN_RATING = 4;
+/** Folder used to stage a Lightroom batch, symmetric to `_Rejected`. */
+export const SELECTED_FOLDER = "_Selected";
 
 /** Target that hands the files to the operating system association. */
 export const SYSTEM_CHOICE: EditorChoice = {
@@ -79,13 +79,16 @@ export function resolveChoice(stored: EditorChoice | null, detected: PhotoEditor
   return detected.length > 0 ? detectedChoice(detected[0]) : SYSTEM_CHOICE;
 }
 
-/** How many photos of this list are rated as keepers. */
-export function keeperCount(photos: PhotoEntry[], minRating = KEEPER_MIN_RATING): number {
-  let count = 0;
-  for (const photo of photos) {
-    if (photo.rating >= minRating) count += 1;
-  }
-  return count;
+/** True when the target is Lightroom Classic, which needs a staged folder. */
+export function isLightroomTarget(choice: EditorChoice): boolean {
+  if (choice.kind === "system" || !choice.path) return false;
+  if (choice.kind === "detected") return choice.id === "lightroom-classic";
+  return executableName(choice.path).toLowerCase() === "lightroom.exe";
+}
+
+/** Stored scope; `keepers` was the pre-1.3 default and maps onto the folder. */
+export function parseStoredScope(raw: string | null): SendScope {
+  return raw === "current" ? "current" : "all";
 }
 
 /** Paths covered by one send action. */
@@ -93,23 +96,31 @@ export function pickSendPaths(
   photos: PhotoEntry[],
   currentPath: string | null,
   scope: SendScope,
-  minRating = KEEPER_MIN_RATING,
 ): string[] {
   if (scope === "current") return currentPath ? [currentPath] : [];
-  return photos.filter((photo) => photo.rating >= minRating).map((photo) => photo.path);
+  return photos.map((photo) => photo.path);
 }
 
-/** `已將 12 張精選照片傳送至 Lightroom Classic` / `已將 A.CR3 傳送至 …`. */
+/** `已將 12 張照片傳送至 …` / `已將 A.CR3 移到 _Selected 並在 … 開啟`. */
 export function sendToast(options: {
   scope: SendScope;
   count: number;
   editor: string;
   firstName?: string | null;
+  staged?: boolean;
 }): string {
-  if (options.scope === "keepers") {
-    return `已將 ${options.count} 張精選照片傳送至 ${options.editor}`;
-  }
+  const batch = options.scope === "all";
+  const subject = batch ? `${options.count} 張照片` : (options.firstName ?? `${options.count} 張照片`);
+  // Chinese needs no space after 張照片; a Latin file name reads better with one.
+  const separator = batch ? "" : " ";
+  const action = options.staged
+    ? `移到 ${SELECTED_FOLDER} 並在 ${options.editor} 開啟`
+    : `傳送至 ${options.editor}`;
 
-  const subject = options.firstName ?? `${options.count} 張照片`;
-  return `已將 ${subject} 傳送至 ${options.editor}`;
+  return `已將 ${subject}${separator}${action}`;
+}
+
+/** `已將 12 張照片還原回原資料夾`. */
+export function restoreToast(count: number): string {
+  return `已將 ${count} 張照片還原回原資料夾`;
 }

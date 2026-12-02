@@ -118,4 +118,4 @@ export interface EditorChoice {
 }
 
 /** What one send action covers. */
-export type SendScope = "current" | "keepers";
+export type SendScope = "current" | "all";

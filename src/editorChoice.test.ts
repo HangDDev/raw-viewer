@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  KEEPER_MIN_RATING,
+  SELECTED_FOLDER,
   SYSTEM_CHOICE,
   customChoice,
   detectedChoice,
   executableName,
-  keeperCount,
+  isLightroomTarget,
   parseStoredChoice,
+  parseStoredScope,
   pickSendPaths,
   resolveChoice,
+  restoreToast,
   sendToast,
 } from "./editorChoice.ts";
 import type { EditorChoice, PhotoEditor, PhotoEntry } from "./types.ts";
@@ -29,10 +31,6 @@ const PHOTOSHOP: PhotoEditor = {
   name: "Photoshop",
   path: "C:\\Program Files\\Adobe\\Adobe Photoshop 2025\\Photoshop.exe",
 };
-
-test("keepers start at four stars", () => {
-  assert.equal(KEEPER_MIN_RATING, 4);
-});
 
 test("parseStoredChoice keeps a valid detected choice", () => {
   const stored = JSON.stringify({ kind: "detected", id: "photoshop", name: "Photoshop", path: "C:\\P.exe" });
@@ -91,31 +89,48 @@ test("executableName and customChoice read the file name", () => {
   });
 });
 
-test("keeperCount only counts four stars and above", () => {
-  const list = [photo("a.cr3", 5), photo("b.cr3", 4), photo("c.cr3", 3), photo("d.cr3", 0)];
-  assert.equal(keeperCount(list), 2);
-  assert.equal(keeperCount([]), 0);
-});
+test("pickSendPaths covers the whole folder by default", () => {
+  const list = [photo("a.cr3", 5), photo("b.cr3", 2), photo("c.cr3", 0)];
 
-test("pickSendPaths honours the scope", () => {
-  const list = [photo("a.cr3", 5), photo("b.cr3", 4), photo("c.cr3", 2)];
-
-  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\c.cr3", "current"), ["C:\\shoots\\c.cr3"]);
-  assert.deepEqual(pickSendPaths(list, null, "current"), []);
-  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\c.cr3", "keepers"), [
+  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "all"), [
     "C:\\shoots\\a.cr3",
     "C:\\shoots\\b.cr3",
+    "C:\\shoots\\c.cr3",
   ]);
-  assert.deepEqual(pickSendPaths([photo("x.cr3", 1)], null, "keepers"), []);
+  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "current"), ["C:\\shoots\\b.cr3"]);
+  assert.deepEqual(pickSendPaths(list, null, "current"), []);
+  assert.deepEqual(pickSendPaths([], null, "all"), []);
+});
+
+test("parseStoredScope defaults to the whole folder", () => {
+  assert.equal(parseStoredScope(null), "all");
+  assert.equal(parseStoredScope("current"), "current");
+  assert.equal(parseStoredScope("all"), "all");
+  assert.equal(parseStoredScope("keepers"), "all", "the pre-1.3 value maps onto the folder");
+});
+
+test("isLightroomTarget recognises Lightroom by id or executable name", () => {
+  assert.equal(isLightroomTarget(detectedChoice(LIGHTROOM)), true);
+  assert.equal(isLightroomTarget(detectedChoice(PHOTOSHOP)), false);
+  assert.equal(isLightroomTarget(customChoice("D:\\Adobe\\Lightroom.exe")), true);
+  assert.equal(isLightroomTarget(SYSTEM_CHOICE), false);
 });
 
 test("sendToast names the editor and the batch", () => {
   assert.equal(
-    sendToast({ scope: "keepers", count: 12, editor: "Lightroom Classic" }),
-    "已將 12 張精選照片傳送至 Lightroom Classic",
+    sendToast({ scope: "all", count: 12, editor: "Lightroom Classic" }),
+    "已將 12 張照片傳送至 Lightroom Classic",
   );
   assert.equal(
     sendToast({ scope: "current", count: 1, editor: "Photoshop", firstName: "DSC_0001.ARW" }),
     "已將 DSC_0001.ARW 傳送至 Photoshop",
   );
+});
+
+test("sendToast explains the staged Lightroom hand-off", () => {
+  assert.equal(
+    sendToast({ scope: "all", count: 12, editor: "Lightroom Classic", staged: true }),
+    `已將 12 張照片移到 ${SELECTED_FOLDER} 並在 Lightroom Classic 開啟`,
+  );
+  assert.equal(restoreToast(12), "已將 12 張照片還原回原資料夾");
 });

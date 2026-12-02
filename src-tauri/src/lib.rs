@@ -166,7 +166,9 @@ pub fn run() {
             commands::reject_depth,
             commands::analyze_raw_sensor,
             commands::detect_photo_editors,
-            commands::open_in_editor
+            commands::open_in_editor,
+            commands::selected_count,
+            commands::restore_selected
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -131,10 +131,23 @@ export function detectPhotoEditors(): Promise<PhotoEditor[]> {
  * Hands photos to a photo editor, or to the system default program when
  * `editorPath` is `null`.
  *
+ * `stage` asks for the Lightroom staging folder (`_Selected`); the backend also
+ * turns it on by itself when the target executable is Lightroom.
+ *
  * Resolves with the number of files that were handed over.
  */
-export function openInEditor(paths: string[], editorPath: string | null): Promise<number> {
-  return invoke<number>("open_in_editor", { paths, editorPath });
+export function openInEditor(paths: string[], editorPath: string | null, stage = false): Promise<number> {
+  return invoke<number>("open_in_editor", { paths, editorPath, stage });
+}
+
+/** How many photos are waiting in `<folder>/_Selected`. */
+export function countSelectedPhotos(folder: string): Promise<number> {
+  return invoke<number>("selected_count", { folder });
+}
+
+/** Moves the staged photos back into their folder; resolves with the count. */
+export function restoreSelectedPhotos(folder: string): Promise<number> {
+  return invoke<number>("restore_selected", { folder });
 }
 
 /**

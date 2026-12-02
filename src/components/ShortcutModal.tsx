@@ -1,4 +1,7 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+
+import "./ShortcutModal.css";
 
 import { SHORTCUT_GROUPS } from "../shortcutGroups";
 
@@ -8,8 +11,11 @@ interface ShortcutModalProps {
 }
 
 /**
- * `?` cheat sheet: the same graphite glass card as the update prompt, with the
- * four groups laid out in two columns.
+ * `?` cheat sheet.
+ *
+ * Rendered into `document.body` so the fixed overlay can never be clipped or
+ * offset by a transformed / contained ancestor, and so it always sits above the
+ * toolbar, filmstrip and toasts.
  */
 export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -21,10 +27,13 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="shortcut-modal"
       role="presentation"
+      // Inline fallback: the overlay stays a centred full-viewport layer even if
+      // the stylesheet is missing, so it can never push the app out of view.
+      style={{ position: "fixed", inset: 0, zIndex: 9999, display: "grid", placeItems: "center" }}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -35,14 +44,13 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
         aria-modal="true"
         aria-labelledby="shortcut-modal-title"
       >
-        <header className="shortcut-modal__header">
+        <header className="shortcut-modal__bar">
           <span className="shortcut-modal__title" id="shortcut-modal-title">
             快捷鍵速查
           </span>
           <span className="shortcut-modal__hint">
             按 <kbd>?</kbd> 或 <kbd>Esc</kbd> 關閉
           </span>
-          <span className="shortcut-modal__spacer" />
           <button
             type="button"
             className="shortcut-modal__close"
@@ -73,6 +81,7 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
           ))}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

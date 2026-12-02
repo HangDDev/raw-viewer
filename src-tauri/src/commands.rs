@@ -256,12 +256,14 @@ pub async fn detect_photo_editors() -> Result<Vec<PhotoEditor>, String> {
 /// Hands photos to a photo editor, or to the system default program.
 ///
 /// Returns how many files were handed over. The editor is spawned and never
-/// awaited, so a slow editor cannot stall the viewer.
+/// awaited, so a slow editor cannot stall the viewer. Lightroom Classic imports
+/// a *folder*, so its batch is first staged into `<folder>/_Selected`.
 #[tauri::command]
 pub async fn open_in_editor(
     app: AppHandle,
     paths: Vec<String>,
     editor_path: Option<String>,
+    stage: Option<bool>,
 ) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_opener::OpenerExt;
@@ -280,6 +282,18 @@ pub async fn open_in_editor(
             if !editor.is_file() {
                 return Err(format!("找不到修圖程式：{}", editor.display()));
             }
+
+            if stage.unwrap_or(false) || editors::is_lightroom(&editor) {
+                // Lightroom only offers the folder it is handed, so stage this
+                // batch (photos plus sidecars) and open the first staged photo.
+                let staged = editors::stage_selected(&files)?;
+                let Some(first) = staged.first() else {
+                    return Err("沒有可送出的照片".to_string());
+                };
+                editors::launch(&editor, std::slice::from_ref(first))?;
+                return Ok(staged.len());
+            }
+
             return editors::launch(&editor, &files);
         }
 
@@ -310,4 +324,24 @@ pub async fn open_in_editor(
     })
     .await
     .map_err(|error| format!("editor task failed: {error}"))?
+}
+
+/// How many photos are waiting in `<folder>/_Selected`.
+#[tauri::command]
+pub async fn selected_count(folder: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok::<usize, String>(editors::count_selected(std::path::Path::new(&folder)))
+    })
+    .await
+    .map_err(|error| format!("selected count task failed: {error}"))?
+}
+
+/// Moves the staged photos back into the folder they came from.
+#[tauri::command]
+pub async fn restore_selected(folder: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        editors::restore_selected(std::path::Path::new(&folder))
+    })
+    .await
+    .map_err(|error| format!("restore task failed: {error}"))?
 }

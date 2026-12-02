@@ -37,7 +37,8 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 - **雙圖同步對比（Split-View）** — `C` 以當前照片為左側基準、自動把右側推進到下一張（末尾則改用上一張），兩側共享**同一份感測器像素倍率**與歸一化平移，同尺寸照片達 1:1 像素對齊；支援同步開關、`Shift+C` 互換、分隔條「設為基準」，以及左右獨立的星等／色標與焦點面板鍵盤歸屬；中央分隔條可直接拖曳調整左右比例（15%–85%），雙擊即回復 50/50。
 - **CR3 全解析度預覽** — 除了 ~1620×1080 的 `PRVW`，還會沿著 Canon 的媒體軌道（`CCTP`／`CCDT` → `stbl` 取樣表）取出真正的全解析度 JPEG，100% 檢視就是 1:1 像素；少數機身把該軌道存成 HEIF／HDR PQ 時會自動退回 `PRVW`，不會出現黑畫面。
 - **真 RAW 感測器直方圖（按 `R` 鍵）** — 需要時才解出感測器原始馬賽克（45MP 約 0.4–1.5 秒），以線性 1024 bin 呈現三通道分布、實測高光溢出比例與「0.1% 像素觸白前還能再加多少 EV」；EV 補償滑桿全部在前端換算，拖曳即時反應、雙擊歸零。分析結果快取最近 4 張，關閉時對翻頁速度毫無影響。
-- **一鍵送修** — 工具列右側的「送修」會自動辨識已安裝的 Lightroom Classic、Photoshop、Capture One、DxO PhotoLab（Windows 登錄檔 `App Paths` 加上常見安裝目錄），預設交給上次選擇的修圖軟體。下拉選單可切換「目前照片」或「全部精選片（≥ 4★，依目前篩選結果即時統計）」，也能用「選擇其他程式 (.exe)…」指定可攜版或其他軟體。送出前會先等所有星等與色標寫入 XMP，修圖軟體打開時看到的就是最新標記。
+- **一鍵送修** — 工具列右側的「送修」會自動辨識已安裝的 Lightroom Classic、Photoshop、Capture One、DxO PhotoLab（Windows 登錄檔 `App Paths` 加上常見安裝目錄），預設交給上次選擇的修圖軟體。下拉選單可切換「全部未隔離照片（目前資料夾的保留張數）」或「目前照片」，也能用「選擇其他程式 (.exe)…」指定可攜版或其他軟體。送出前會先等所有星等與色標寫入 XMP。
+- **Lightroom 只匯入這次送出的照片** — 交給 Lightroom Classic 時，這批照片（連同同名 `.xmp`）會先瞬移到同資料夾的 `_Selected` 子資料夾再開啟，匯入視窗因此只列出這次的選片；修完或誤按時，在同一選單按「還原 `_Selected` 照片回原資料夾」即可一鍵搬回。Photoshop、Capture One、DxO PhotoLab 這類支援多檔參數的軟體則直接收到完整清單，不會移動任何檔案。
 - **快捷鍵速查表（按 `?` 鍵）** — 暗色卡片一次列清楚 4 組按鍵（瀏覽與縮放、篩選與評級、專業檢視、送修與介面），按 `?` 或 `Esc` 關閉；狀態列右下角也有一個低調的 `?` 按鈕。
 - **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
 - **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。狀態列右側常駐版本號，**點擊即可手動檢查更新**（已是最新或檢查失敗都會以提示回報）；Release 正文與更新卡片中的說明皆自動取自 `CHANGELOG.md`。
@@ -69,7 +70,7 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 | `P` | 焦點峰值（紅／綠／藍與低／中／高可切換） |
 | `R` | 真 RAW 感測器直方圖與 EV 補償（雙擊滑桿歸零） |
 | `?` | 快捷鍵速查表（按 `?` 或 `Esc` 關閉） |
-| 送修 ▾（工具列） | 送到修圖軟體：可選目前照片或全部精選片 |
+| 送修 ▾（工具列） | 送到修圖軟體：全部未隔離照片或目前照片（Lightroom 會經 `_Selected` 中轉） |
 | `F` | 展開 / 收合膠片條 |
 | `Z` | Fit ↔ 100%（檢視區） |
 | 滾輪 / 拖曳 / 雙擊 | 以游標為中心縮放 / 平移 / 切換 Fit 與 100% |
@@ -166,7 +167,7 @@ raw-viewer/
 - 隔離的 undo stack 僅存於記憶體，關閉程式後清空。
 - 縮圖磁碟格式為 `RVTH2`；從更早版本升級時舊快取會自動失效並重建一次。
 - 不做 RAW 轉檔與修圖：感測器分析只用於直方圖判讀，不會輸出經去馬賽克處理的影像，也沒有鏡頭校正或色彩管理。
-- 送修會把整批檔案路徑一次交給修圖軟體，部分軟體（例如 Lightroom Classic）在批量接收時會跳出自己的匯入確認視窗，需自行按下確認。
+- 送修到 Lightroom Classic 採 `_Selected` 中轉：送出期間照片會暫時離開原資料夾（清單會自動重新整理），修完請用送修選單的「還原 `_Selected` 照片回原資料夾」搬回；其他軟體直接開啟檔案，不會移動任何東西。
 
 ### 授權
 
@@ -207,7 +208,8 @@ On **Windows 64-bit** just grab the latest `raw-viewer_x.x.x_x64-setup.exe` and 
 - **Split-view comparison** — `C` locks the current photo as the left anchor and advances the right pane to the next frame (or the previous one at the end of the list). Both panes share one sensor-space magnification and a normalised pan, giving 1:1 pixel alignment for equally sized photos, plus a sync toggle, `Shift+C` swap, "set anchor" control and per-pane rating / colour labels with focus-routed keys. The divider itself is draggable (15 %–85 %) and a double-click restores 50/50.
 - **CR3 full-resolution preview** — beyond the ~1620×1080 `PRVW` box the Canon media track (`CCTP` / `CCDT` → `stbl` sample table) is followed to its full-resolution JPEG, so the 100 % view is real 1:1 pixels; bodies that store HEIF / HDR PQ on that track silently fall back to `PRVW`.
 - **True RAW sensor histogram (`R`)** — decodes the sensor mosaic only when asked (0.4–1.5 s for 45 MP) and reports 1024 linear bins per channel, the measured clipping share and the "0.1 % of pixels reach white" headroom in EV. The EV compensation slider is pure frontend math, so dragging it is instant and double-click resets it; the last four analyses stay cached and normal browsing never pays for a decode.
-- **One-click send to editor** — the toolbar button detects installed Lightroom Classic, Photoshop, Capture One and DxO PhotoLab (Windows `App Paths` registry keys plus the usual install folders) and remembers your choice. The caret switches between "current photo" and "all keepers (≥ 4★, counted in the filtered list)", and "choose another program (.exe)…" points at a portable build. Every pending star / colour write is flushed to XMP first, so the editor opens the files with the final marks. Editors that ask before importing a batch simply show their own confirmation dialog.
+- **One-click send to editor** — the toolbar button detects installed Lightroom Classic, Photoshop, Capture One and DxO PhotoLab (Windows `App Paths` registry keys plus the usual install folders) and remembers your choice. The caret switches between "all kept photos" (the whole folder, with a hint when a filter hides some) and "current photo", and "choose another program (.exe)…" points at a portable build. Every pending star / colour write is flushed to XMP first.
+- **Lightroom only imports this batch** — Lightroom Classic receives a staged `_Selected` subfolder (photos plus their sidecars), so its import dialog lists exactly the photos you sent; "restore `_Selected`" in the same menu moves them back. Photoshop / Capture One / DxO get the plain file list and nothing is moved.
 - **Keyboard cheat sheet (`?`)** — one graphite card lists the four groups (browse & zoom, filter & rate, pro inspection, send & interface); `?` or `Esc` closes it, and the status bar carries a quiet `?` button.
 - **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
 - **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted. The status bar shows the running version and **clicking it checks manually**; release bodies and the update card notes come straight from `CHANGELOG.md`.
@@ -256,6 +258,7 @@ Because `bundle.createUpdaterArtifacts` is enabled, a local `npm run tauri build
 - The reject undo stack lives in memory only.
 - Thumbnail disk entries use the `RVTH2` format — older caches are invalidated and rebuilt once after upgrading.
 - No RAW conversion or editing: the sensor analysis only feeds the histogram, no demosaiced image is produced, and there is no lens correction or colour management.
+- Lightroom Classic sends go through a `_Selected` staging folder: those photos leave the folder (the list refreshes) until you pick "restore `_Selected`" in the send menu.
 
 ### License
 
