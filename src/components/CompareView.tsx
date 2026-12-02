@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import type { PeakingColor, PeakingSensitivity } from "../analysisMath";
 import type { AnalysisState } from "../hooks/useImageAnalysis";
@@ -43,6 +50,18 @@ interface CompareViewProps {
 
 /** Stable reset key: navigating the right pane must not reset the zoom. */
 const SHARED_RESET_KEY = "compare";
+
+/** The divider never squeezes a pane below 15% of the workspace. */
+const MIN_SPLIT = 0.15;
+const MAX_SPLIT = 0.85;
+const DEFAULT_SPLIT = 0.5;
+
+interface PaneSize {
+  width: number;
+  height: number;
+}
+
+const EMPTY_SIZE: PaneSize = { width: 0, height: 0 };
 
 function geometryOf(info: ImageInfo | undefined): PaneGeometry {
   const orientation = orientationFromExif(info?.orientation);
@@ -93,42 +112,70 @@ export function CompareView({
   const [rightState, setRightState] = useState<PhotoCanvasState | null>(null);
   const [leftAnalysis, setLeftAnalysis] = useState<AnalysisPayload | null>(null);
   const [rightAnalysis, setRightAnalysis] = useState<AnalysisPayload | null>(null);
-  const [paneSize, setPaneSize] = useState({ width: 0, height: 0 });
+  const [leftPane, setLeftPane] = useState<PaneSize>(EMPTY_SIZE);
+  const [rightPane, setRightPane] = useState<PaneSize>(EMPTY_SIZE);
+  /** Left pane share of the workspace, session only. */
+  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT);
+  const [dragging, setDragging] = useState(false);
 
-  const paneRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const leftPaneRef = useRef<HTMLDivElement>(null);
+  const rightPaneRef = useRef<HTMLDivElement>(null);
   const leftHandle = useRef<PhotoCanvasHandle | null>(null);
   const rightHandle = useRef<PhotoCanvasHandle | null>(null);
 
-  // Both panes are 50/50, so one measurement serves the common fit.
+  // The panes no longer share a width: each one is measured on its own so the
+  // common fit follows the divider while it is dragged.
   useEffect(() => {
-    const element = paneRef.current;
-    if (!element) return undefined;
+    const left = leftPaneRef.current;
+    const right = rightPaneRef.current;
+    if (!left || !right) return undefined;
 
-    const measure = () => {
-      setPaneSize((previous: { width: number; height: number }) => {
-        const width = element.clientWidth;
-        const height = element.clientHeight;
+    const measureLeft = () => {
+      setLeftPane((previous) => {
+        const width = left.clientWidth;
+        const height = left.clientHeight;
         return previous.width === width && previous.height === height ? previous : { width, height };
       });
     };
 
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    const measureRight = () => {
+      setRightPane((previous) => {
+        const width = right.clientWidth;
+        const height = right.clientHeight;
+        return previous.width === width && previous.height === height ? previous : { width, height };
+      });
+    };
+
+    measureLeft();
+    measureRight();
+
+    const leftObserver = new ResizeObserver(measureLeft);
+    const rightObserver = new ResizeObserver(measureRight);
+    leftObserver.observe(left);
+    rightObserver.observe(right);
+
+    return () => {
+      leftObserver.disconnect();
+      rightObserver.disconnect();
+    };
   }, []);
 
   const leftGeometry = useMemo(() => geometryOf(infos[anchor.path]), [anchor.path, infos]);
   const rightGeometry = useMemo(() => geometryOf(infos[candidate.path]), [candidate.path, infos]);
 
-  // "fit" must mean the same magnification on both sides.
+  // "fit" must mean the same magnification on both sides, even when the
+  // divider hands one pane a narrower box.
   const commonFit = useMemo(() => {
     if (leftGeometry.referenceWidth <= 0 || rightGeometry.referenceWidth <= 0) return undefined;
-    return Math.min(
-      fitScaleFor(paneSize.width, paneSize.height, leftGeometry),
-      fitScaleFor(paneSize.width, paneSize.height, rightGeometry),
-    );
-  }, [leftGeometry, paneSize.height, paneSize.width, rightGeometry]);
+
+    const fits = [
+      fitScaleFor(leftPane.width, leftPane.height, leftGeometry),
+      fitScaleFor(rightPane.width, rightPane.height, rightGeometry),
+    ].filter((scale) => scale > 0);
+
+    return fits.length === 0 ? undefined : Math.min(...fits);
+  }, [leftGeometry, leftPane.height, leftPane.width, rightGeometry, rightPane.height, rightPane.width]);
 
   const leftController = useMemo(
     () => ({
@@ -156,6 +203,50 @@ export function CompareView({
     }
     onToggleSync();
   }, [focusSide, leftSnapshot, onToggleSync, rightSnapshot, sharedSnapshot, sync]);
+
+  /** Pointer position -> clamped split ratio, measured on the workspace box. */
+  const updateSplit = useCallback((clientX: number) => {
+    const element = containerRef.current;
+    if (!element) return;
+
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) return;
+
+    const ratio = (clientX - rect.left) / rect.width;
+    setSplitRatio(Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, ratio)));
+  }, []);
+
+  const handleDividerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      // The control capsule sits inside the divider: never start a drag on it.
+      if (target?.closest(".compare__controls")) return;
+
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDragging(true);
+      updateSplit(event.clientX);
+    },
+    [updateSplit],
+  );
+
+  const handleDividerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      // Without capture there is no drag in progress, so hovering costs nothing.
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+      updateSplit(event.clientX);
+    },
+    [updateSplit],
+  );
+
+  const handleDividerPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDragging(false);
+  }, []);
+
+  const handleDividerReset = useCallback(() => setSplitRatio(DEFAULT_SPLIT), []);
 
   // One `Z` for the whole split view: the focused pane leads (both when synced).
   useEffect(() => {
@@ -210,8 +301,9 @@ export function CompareView({
     return (
       <div
         key={side}
-        ref={side === "left" ? paneRef : undefined}
+        ref={side === "left" ? leftPaneRef : rightPaneRef}
         className={`compare__pane${focused ? " is-focused" : ""}`}
+        style={side === "left" ? { flex: `0 0 ${(splitRatio * 100).toFixed(2)}%` } : undefined}
         onPointerDownCapture={() => onFocus(side)}
       >
         <PhotoCanvas
@@ -246,10 +338,23 @@ export function CompareView({
   };
 
   return (
-    <div className="compare">
+    <div className={`compare${dragging ? " is-dragging" : ""}`} ref={containerRef}>
       {renderPane("left")}
 
-      <div className="compare__divider">
+      <div
+        className="compare__divider"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖曳調整左右比例（雙擊回復 50/50）"
+        aria-valuenow={Math.round(splitRatio * 100)}
+        aria-valuemin={Math.round(MIN_SPLIT * 100)}
+        aria-valuemax={Math.round(MAX_SPLIT * 100)}
+        onPointerDown={handleDividerPointerDown}
+        onPointerMove={handleDividerPointerMove}
+        onPointerUp={handleDividerPointerUp}
+        onPointerCancel={handleDividerPointerUp}
+        onDoubleClick={handleDividerReset}
+      >
         <div className="compare__controls" role="group" aria-label="對比控制">
           <button
             type="button"
