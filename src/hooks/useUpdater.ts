@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import type { Update } from "@tauri-apps/plugin-updater";
@@ -17,6 +18,9 @@ export interface AvailableUpdate {
 
 export type UpdatePhase = "idle" | "downloading" | "installing" | "error";
 
+/** `useToasts().push` compatible signature. */
+export type UpdateNotice = (text: string, kind?: "info" | "error") => void;
+
 export interface UpdaterApi {
   /** `null` while no update is pending (or after it was dismissed). */
   update: AvailableUpdate | null;
@@ -25,8 +29,14 @@ export interface UpdaterApi {
   /** Total bytes reported by the server, `null` when unknown. */
   total: number | null;
   error: string | null;
+  /** Running app version, read once from `getVersion()`. */
+  currentVersion: string;
+  /** A manual check is in flight. */
+  checking: boolean;
   install: () => void;
   dismiss: () => void;
+  /** User triggered check: reports "up to date" / "failed" through toasts. */
+  checkNow: () => void;
 }
 
 function describe(cause: unknown): string {
@@ -41,15 +51,50 @@ function describe(cause: unknown): string {
  * yet) is swallowed on purpose: culling must never be interrupted by the
  * updater. Only an update the user explicitly accepted can surface an error.
  */
-export function useUpdater(): UpdaterApi {
+export function useUpdater(notify: UpdateNotice): UpdaterApi {
   const [update, setUpdate] = useState<AvailableUpdate | null>(null);
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [downloaded, setDownloaded] = useState(0);
   const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [currentVersion, setCurrentVersion] = useState("");
+  const [checking, setChecking] = useState(false);
 
   const pending = useRef<Update | null>(null);
   const dismissed = useRef(false);
+  /** Guards against double clicks / overlapping manual checks. */
+  const busy = useRef(false);
+
+  // Version badge in the status bar (falls back to the update payload below).
+  useEffect(() => {
+    let cancelled = false;
+
+    void getVersion()
+      .then((version) => {
+        if (!cancelled) setCurrentVersion(version);
+      })
+      .catch(() => {
+        /* browser dev mode: no Tauri runtime, the badge stays empty */
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const adopt = useCallback((found: Update) => {
+    const previous = pending.current;
+    if (previous && previous !== found) void previous.close().catch(() => {});
+
+    pending.current = found;
+    setUpdate({
+      version: found.version,
+      currentVersion: found.currentVersion,
+      notes: found.body?.trim() || null,
+    });
+    // The plugin knows the running version even when getVersion() is missing.
+    setCurrentVersion((current) => current || found.currentVersion);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,12 +114,7 @@ export function useUpdater(): UpdaterApi {
           return;
         }
 
-        pending.current = found;
-        setUpdate({
-          version: found.version,
-          currentVersion: found.currentVersion,
-          notes: found.body?.trim() || null,
-        });
+        adopt(found);
       })();
     }, CHECK_DELAY_MS);
 
@@ -86,7 +126,7 @@ export function useUpdater(): UpdaterApi {
       pending.current = null;
       if (lingering) void lingering.close().catch(() => {});
     };
-  }, []);
+  }, [adopt]);
 
   const install = useCallback(() => {
     const target = pending.current;
@@ -132,5 +172,51 @@ export function useUpdater(): UpdaterApi {
     setError(null);
   }, []);
 
-  return { update, phase, downloaded, total, error, install, dismiss };
+  /**
+   * User triggered check (status bar version badge).
+   *
+   * Unlike the startup check this one talks back: "already up to date" and
+   * network failures are reported through toasts, and a previously dismissed
+   * update is allowed to reappear.
+   */
+  const checkNow = useCallback(() => {
+    if (busy.current) return;
+    // A card is already on screen, or an install is in flight.
+    if (update !== null || phase === "downloading" || phase === "installing") return;
+
+    busy.current = true;
+    setChecking(true);
+
+    void (async () => {
+      try {
+        const found = await check({ timeout: CHECK_TIMEOUT_MS });
+
+        if (!found) {
+          notify(`目前已是最新版本${currentVersion ? ` v${currentVersion}` : ""}`);
+          return;
+        }
+
+        dismissed.current = false;
+        adopt(found);
+      } catch {
+        notify("檢查更新失敗，請稍後再試", "error");
+      } finally {
+        busy.current = false;
+        setChecking(false);
+      }
+    })();
+  }, [adopt, currentVersion, notify, phase, update]);
+
+  return {
+    update,
+    phase,
+    downloaded,
+    total,
+    error,
+    currentVersion,
+    checking,
+    install,
+    dismiss,
+    checkNow,
+  };
 }

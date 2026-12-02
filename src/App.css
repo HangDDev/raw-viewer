@@ -458,6 +458,32 @@ body {
   color: var(--active-text);
 }
 
+/* Version badge: deliberately quiet, it is a button but should not shout. */
+.status-bar__version {
+  appearance: none;
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.status-bar__version:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.status-bar__version:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
 /* ---------- filter panel ---------- */
 
 .filter-bar {

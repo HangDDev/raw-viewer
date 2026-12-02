@@ -48,6 +48,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # tauri-action has no `releaseBodyPath` input, so the CHANGELOG section for
+      # this tag is extracted into a step output and passed as the release body.
+      - name: Extract release notes
+        id: release-notes
+        shell: bash
+        run: node .github/scripts/release-notes.mjs
+
       - name: Build and publish
         uses: tauri-apps/tauri-action@v1
         env:
@@ -57,8 +64,9 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Raw Viewer ${{ github.ref_name }}"
-          releaseBody: |
-            詳見下方資產 / See the assets below.
+          # Real changelog text (falls back to "Bug fixes and improvements.").
+          # Also becomes the `notes` field of latest.json for the updater card.
+          releaseBody: ${{ steps.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true

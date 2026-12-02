@@ -14,6 +14,11 @@ interface StatusBarProps {
   tier: RenderTier;
   onRate: (rating: number) => void;
   onLabel: (label: string | null) => void;
+  /** Running app version shown at the far right. */
+  appVersion: string;
+  /** A manual update check is in flight. */
+  checkingUpdate: boolean;
+  onCheckUpdate: () => void;
 }
 
 const ZOOM_LABELS: Record<ZoomMode, string> = {
@@ -42,11 +47,28 @@ export function StatusBar({
   tier,
   onRate,
   onLabel,
+  appVersion,
+  checkingUpdate,
+  onCheckUpdate,
 }: StatusBarProps) {
+  const versionButton = (
+    <button
+      type="button"
+      className="status-bar__version"
+      onClick={onCheckUpdate}
+      disabled={checkingUpdate}
+      title="點擊檢查更新"
+    >
+      {checkingUpdate ? "檢查中…" : `v${appVersion || "—"}`}
+    </button>
+  );
+
   if (!photo) {
     return (
       <footer className="status-bar">
         <span className="status-bar__muted">尚未開啟任何照片</span>
+        <span className="status-bar__spacer" />
+        {versionButton}
       </footer>
     );
   }
@@ -68,6 +90,7 @@ export function StatusBar({
       <span className="status-bar__muted">{formatSize(photo.size)}</span>
       <span className="status-bar__zoom">{zoomPercent}%</span>
       <span className="status-bar__mode">{ZOOM_LABELS[zoomMode]}</span>
+      {versionButton}
     </footer>
   );
 }

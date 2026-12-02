@@ -24,7 +24,7 @@ Raw Viewer 是一套為**專業選片流程**設計的桌面 RAW 瀏覽器。它
 - **布林篩選表達式** — 零依賴遞迴下降解析器（`NOT > AND > OR`），星等／顏色芯片與文字表達式雙向同步，支援 `Shift` 連選與錯誤定位。
 - **雙圖同步對比（Split-View）** — `C` 以當前照片為左側基準、自動把右側推進到下一張（末尾則改用上一張），兩側共享**同一份感測器像素倍率**與歸一化平移，同尺寸照片達 1:1 像素對齊；支援同步開關、`Shift+C` 互換、分隔條「設為基準」，以及左右獨立的星等／色標與焦點面板鍵盤歸屬。
 - **檢視側欄** — 直方圖（2× 背板解析度）、EXIF 拍攝參數（快門／光圈／ISO／焦距／尺寸）與目前標記。
-- **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。
+- **自動更新** — 啟動後靜默檢查 GitHub Releases，有新版本才顯示更新卡片；下載完成自動重啟。離線或連不上 GitHub 時完全不打擾。狀態列右側常駐版本號，**點擊即可手動檢查更新**（已是最新或檢查失敗都會以提示回報）；Release 正文與更新卡片中的說明皆自動取自 `CHANGELOG.md`。
 
 ### 支援格式
 
@@ -168,7 +168,7 @@ Raw Viewer is a desktop RAW browser built for **fast culling**, not editing. It 
 - **Boolean filter expressions** — zero-dependency recursive-descent parser (`NOT > AND > OR`) kept in sync with the rating / colour chips, with shift-range selection and error positions.
 - **Split-view comparison** — `C` locks the current photo as the left anchor and advances the right pane to the next frame (or the previous one at the end of the list). Both panes share one sensor-space magnification and a normalised pan, giving 1:1 pixel alignment for equally sized photos, plus a sync toggle, `Shift+C` swap, "set anchor" control and per-pane rating / colour labels with focus-routed keys.
 - **Inspector sidebar** — 2× histogram, EXIF shooting parameters (shutter, aperture, ISO, focal length, sensor size) and the active marks.
-- **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted.
+- **In-app updater** — a silent check against GitHub Releases runs after startup; a neutral update card only appears when a signed release is available, and installing it relaunches the app. Offline machines are never interrupted. The status bar shows the running version and **clicking it checks manually**; release bodies and the update card notes come straight from `CHANGELOG.md`.
 
 ### Supported formats
 

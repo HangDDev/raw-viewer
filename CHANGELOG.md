@@ -3,6 +3,22 @@
 All notable changes to Raw Viewer are documented in this file.
 本檔案記錄 Raw Viewer 的重要變更。
 
+## [1.1.1] - 2026-12-02
+
+### Added / 新增
+
+- **狀態列常駐版本號** — 底部狀態列最右側顯示目前版本（如 `v1.1.1`），等寬數字、低對比度；點擊即可手動檢查更新，檢查期間顯示「檢查中…」，未開啟照片時同樣常駐。
+- **手動檢查更新** — 點擊版本號會即時查詢 GitHub Releases：有新版直接彈出更新卡片（即使先前按過「稍後再說」也會再次出現），已是最新則以 toast 提示 `目前已是最新版本 v…`，網路異常提示 `檢查更新失敗，請稍後再試`；啟動時的靜默自動檢查維持不變、失敗不打扰。
+- **Release 說明自動取自 `CHANGELOG.md`** — 建置流程依 tag 版本號截取對應的 `## [x.y.z]` 段落寫入 `release_notes.md` 並作為 Release 正文，`latest.json` 的 `notes` 同步帶入，更新卡片因此顯示真正的更新日志（找不到段落時回退 `Bug fixes and improvements.`）。
+
+### Changed / 變更
+
+- 已發佈的 `v1.1.0` Release 正文與 `latest.json` 的 `notes` 已補上完整 1.1.0 更新日志，仍停留在 1.0.1 的用戶下一次檢查即可看到完整功能說明。
+
+### Tests / 測試
+
+- 新增 `extractReleaseNotes` 的 `node:test`：段落邊界（不泄漏相鄰版本）、CRLF 檔尾段落、缺少版本時回退、heredoc delimiter 清理。
+
 ## [1.1.0] - 2026-12-02
 
 ### Added / 新增

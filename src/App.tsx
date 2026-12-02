@@ -128,7 +128,8 @@ function App() {
   } = useCompareMode({ visible, index, activePath: active?.path ?? null, select, notify: push });
 
   // Silent, once per session, and never allowed to interrupt culling.
-  const updater = useUpdater();
+  // `push` lets the manual check (status bar badge) report its outcome.
+  const updater = useUpdater(push);
   const updatePromptOpen = updater.update !== null;
   const dismissUpdate = updater.dismiss;
 
@@ -551,6 +552,9 @@ function App() {
         tier={viewer.tier}
         onRate={handleRate}
         onLabel={handleLabel}
+        appVersion={updater.currentVersion}
+        checkingUpdate={updater.checking}
+        onCheckUpdate={updater.checkNow}
       />
 
       {updater.update ? (
