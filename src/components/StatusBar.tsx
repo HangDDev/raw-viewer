@@ -12,6 +12,7 @@ interface StatusBarProps {
   zoomPercent: number;
   zoomMode: ZoomMode;
   tier: RenderTier;
+  onToggleZoom?: () => void;
   onRate: (rating: number) => void;
   onLabel: (label: string | null) => void;
   /** Running app version shown at the far right. */
@@ -50,6 +51,7 @@ export function StatusBar({
   zoomPercent,
   zoomMode,
   tier,
+  onToggleZoom,
   onRate,
   onLabel,
   appVersion,
@@ -120,8 +122,15 @@ export function StatusBar({
       <span className={`status-bar__tier status-bar__tier--${tier}`}>{TIER_LABELS[tier]}</span>
       <span className="status-bar__spacer" />
       <span className="status-bar__muted status-bar__filesize">{formatSize(photo.size)}</span>
-      <span className="status-bar__zoom">{zoomPercent}%</span>
-      <span className="status-bar__mode">{ZOOM_LABELS[zoomMode]}</span>
+      <button
+        type="button"
+        className="status-bar__zoom-toggle"
+        onClick={onToggleZoom}
+        title={zoomMode === "fit" ? "點擊切換至 100% (Z)" : "點擊切換回適應視窗 (Z)"}
+      >
+        <span className="status-bar__zoom">{zoomPercent}%</span>
+        <span className="status-bar__mode">{ZOOM_LABELS[zoomMode]}</span>
+      </button>
       {helpButton}
       {versionButton}
     </footer>

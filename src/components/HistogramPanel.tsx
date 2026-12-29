@@ -27,7 +27,6 @@ export interface RawPanelState {
 interface HistogramPanelProps {
   state: AnalysisState;
   tier: "fast" | "full";
-  onHide: () => void;
   raw: RawPanelState;
 }
 
@@ -139,7 +138,7 @@ function drawSensorHistogram(canvas: HTMLCanvasElement, view: SensorView | null)
 }
 
 /** RGB + luma histogram that sits at the top of the inspector sidebar. */
-export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps) {
+export function HistogramPanel({ state, tier, raw }: HistogramPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sensorRef = useRef<HTMLCanvasElement>(null);
 
@@ -186,15 +185,7 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
         <span className="histogram__title">直方圖</span>
         <span className={`histogram__tier histogram__tier--${tier}`}>{tier === "full" ? "原圖" : "快速預覽"}</span>
         <span className="histogram__spacer" />
-        <button
-          type="button"
-          className="histogram__close"
-          onClick={onHide}
-          aria-label="收合檢視面板"
-          title="收合檢視面板 (H / I)"
-        >
-          ×
-        </button>
+        {state.analysing ? <span className="histogram__busy">分析中…</span> : null}
       </div>
 
       <canvas ref={canvasRef} className="histogram__canvas" width={WIDTH} height={HEIGHT} />
@@ -202,8 +193,6 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
       <div className="histogram__stats">
         <span className="histogram__high">高光溢出 {clippedHigh}%</span>
         <span className="histogram__low">陰影溢出 {clippedLow}%</span>
-        <span className="histogram__spacer" />
-        {state.analysing ? <span className="histogram__busy">分析中…</span> : null}
       </div>
 
       <div className="histogram__stats histogram__stats--secondary">
@@ -235,41 +224,44 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
 
           <canvas ref={sensorRef} className="histogram__canvas" width={WIDTH} height={HEIGHT} />
 
-          {raw.loading ? <p className="histogram__busy">解碼 RAW 中…（約 0.4 - 1.5 秒）</p> : null}
-          {raw.error ? <p className="histogram__error">{raw.error}</p> : null}
-          {unsupportedNote ? <p className="histogram__error">{unsupportedNote}</p> : null}
+          {/* Fixed min-height keeps ExifCard below from jumping while decoding a new RAW. */}
+          <div className="histogram__raw-body">
+            {raw.loading ? <p className="histogram__busy">解碼 RAW 中…（約 0.4–1.5 秒）</p> : null}
+            {raw.error ? <p className="histogram__error">{raw.error}</p> : null}
+            {unsupportedNote ? <p className="histogram__error">{unsupportedNote}</p> : null}
 
-          {view ? (
-            <>
-              <div className="histogram__ev">
-                <input
-                  type="range"
-                  className="histogram__ev-slider"
-                  min={MIN_EV}
-                  max={MAX_EV}
-                  step={0.1}
-                  value={raw.ev}
-                  onChange={(event) => raw.onEvChange(Number(event.target.value))}
-                  onDoubleClick={() => raw.onEvChange(0)}
-                  aria-label="曝光補償"
-                  title="雙擊歸零"
-                />
-                <span className="histogram__ev-value">{formatEv(raw.ev)}</span>
-              </div>
+            {view ? (
+              <>
+                <div className="histogram__ev">
+                  <input
+                    type="range"
+                    className="histogram__ev-slider"
+                    min={MIN_EV}
+                    max={MAX_EV}
+                    step={0.1}
+                    value={raw.ev}
+                    onChange={(event) => raw.onEvChange(Number(event.target.value))}
+                    onDoubleClick={() => raw.onEvChange(0)}
+                    aria-label="曝光補償"
+                    title="雙擊歸零"
+                  />
+                  <span className="histogram__ev-value">{formatEv(raw.ev)}</span>
+                </div>
 
-              <div className="histogram__stats histogram__stats--secondary">
-                <span className="histogram__high">R {formatPercent(redClip)}</span>
-                <span className="histogram__green">G {formatPercent(greenClip)}</span>
-                <span className="histogram__low">B {formatPercent(blueClip)}</span>
-                <span className="histogram__spacer" />
-                <span className="histogram__headroom" title="0.1% 像素觸白前還能加的曝光">
-                  可加 {headroom.toFixed(1)} EV
-                </span>
-              </div>
+                <div className="histogram__stats histogram__stats--secondary">
+                  <span className="histogram__high">R {formatPercent(redClip)}</span>
+                  <span className="histogram__green">G {formatPercent(greenClip)}</span>
+                  <span className="histogram__low">B {formatPercent(blueClip)}</span>
+                  <span className="histogram__spacer" />
+                  <span className="histogram__headroom" title="0.1% 像素觸白前還能加的曝光">
+                    可加 {headroom.toFixed(1)} EV
+                  </span>
+                </div>
 
-              {sampleNote ? <p className="histogram__note">{sampleNote}</p> : null}
-            </>
-          ) : null}
+                {sampleNote ? <p className="histogram__note">{sampleNote}</p> : null}
+              </>
+            ) : null}
+          </div>
         </section>
       ) : (
         <button

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import "./App.css";
 import { warmFolder, isRejectFolder } from "./api";
-import { PEAKING_COLOURS, type PeakingColor, type PeakingSensitivity } from "./analysisMath";
 import { labelColour, labelTitle } from "./components/ColorLabelPicker";
 import { CompareView } from "./components/CompareView";
 import { EmptyState } from "./components/EmptyState";
@@ -10,6 +9,8 @@ import { Filmstrip } from "./components/Filmstrip";
 import { ExifCard } from "./components/ExifCard";
 import { FilterBar } from "./components/FilterBar";
 import { HistogramPanel } from "./components/HistogramPanel";
+import { PeakingControl } from "./components/PeakingControl";
+import type { PhotoCanvasHandle } from "./components/PhotoCanvas";
 import { RatingStars } from "./components/RatingStars";
 import { SendToEditorButton } from "./components/SendToEditorButton";
 import { ShortcutModal } from "./components/ShortcutModal";
@@ -45,21 +46,6 @@ const LABEL_KEYS: Record<string, string> = {
 
 /** How long the corner HUD stays visible after a rating/label change. */
 const HUD_VISIBLE_MS = 1200;
-
-/** Peaking swatches, derived from the algorithm colours so they cannot drift. */
-const PEAKING_TITLES: Record<PeakingColor, string> = {
-  red: "紅色峰值",
-  green: "綠色峰值",
-  blue: "藍色峰值",
-};
-
-const PEAKING_SWATCHES = (["red", "green", "blue"] as const).map((value) => {
-  const [red, green, blue] = PEAKING_COLOURS[value];
-  return { value, colour: `rgb(${red}, ${green}, ${blue})`, title: PEAKING_TITLES[value] };
-});
-
-const PEAKING_LEVELS: PeakingSensitivity[] = ["low", "medium", "high"];
-const PEAKING_LEVEL_LABELS: Record<PeakingSensitivity, string> = { low: "低", medium: "中", high: "高" };
 
 const EMPTY_ANALYSIS: AnalysisState = {
   histogram: null,
@@ -165,6 +151,11 @@ function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [filterQueryOpen, setFilterQueryOpen] = useState(false);
   const filterQueryInputRef = useRef<HTMLInputElement>(null);
+  const zoomHandleRef = useRef<PhotoCanvasHandle | null>(null);
+
+  const handleToggleZoom = useCallback(() => {
+    zoomHandleRef.current?.toggleZoom();
+  }, []);
 
   const openFilterQuery = useCallback(() => {
     setFilterQueryOpen(true);
@@ -501,45 +492,15 @@ function App() {
         >
           高光/陰影溢出
         </button>
-        <button
-          type="button"
-          className={`toggle${peaking && hasPhoto ? " is-on" : ""}`}
+        <PeakingControl
+          active={peaking && hasPhoto}
           disabled={!hasPhoto}
-          aria-pressed={peaking && hasPhoto}
-          title="峰值對焦：以邊緣高亮輔助手動對焦 (P)"
-          onClick={togglePeaking}
-        >
-          峰值對焦<span className="toggle__key"> (P)</span>
-        </button>
-        {peaking && hasPhoto ? (
-          <div className="peaking-controls" role="group" aria-label="峰值對焦設定">
-            {PEAKING_SWATCHES.map((swatch) => (
-              <button
-                key={swatch.value}
-                type="button"
-                className={`peaking-swatch${peakingColor === swatch.value ? " is-active" : ""}`}
-                style={{ "--swatch-color": swatch.colour } as CSSProperties}
-                title={swatch.title}
-                aria-label={swatch.title}
-                aria-pressed={peakingColor === swatch.value}
-                onClick={() => setPeakingColor(swatch.value)}
-              />
-            ))}
-            <button
-              type="button"
-              className="peaking-level"
-              aria-label={`切換峰值靈敏度（目前：${PEAKING_LEVEL_LABELS[peakingSensitivity]}）`}
-              title="峰值靈敏度（低 → 中 → 高）"
-              onClick={() =>
-                setPeakingSensitivity(
-                  PEAKING_LEVELS[(PEAKING_LEVELS.indexOf(peakingSensitivity) + 1) % PEAKING_LEVELS.length],
-                )
-              }
-            >
-              {PEAKING_LEVEL_LABELS[peakingSensitivity]}
-            </button>
-          </div>
-        ) : null}
+          color={peakingColor}
+          sensitivity={peakingSensitivity}
+          onToggle={togglePeaking}
+          onColorChange={setPeakingColor}
+          onSensitivityChange={setPeakingSensitivity}
+        />
         <button
           type="button"
           className={`toggle${compareEnabled ? " is-on" : ""}`}
@@ -607,6 +568,7 @@ function App() {
               peakingColor={peakingColor}
               peakingSensitivity={peakingSensitivity}
               shortcutsDisabled={modalOpen}
+              zoomHandleRef={zoomHandleRef}
               onStateChange={handleViewerState}
               onAnalysisChange={handleAnalysis}
               onRate={handleRate}
@@ -626,6 +588,7 @@ function App() {
               peakingColor={peakingColor}
               peakingSensitivity={peakingSensitivity}
               shortcutsDisabled={modalOpen}
+              zoomHandleRef={zoomHandleRef}
               onAnalysisChange={handleAnalysis}
             />
           ) : photos.length > 0 ? (
@@ -688,10 +651,21 @@ function App() {
 
         {inspector && focusedPhoto ? (
           <aside className="sidebar" aria-label="檢視面板">
+            <div className="sidebar__header">
+              <span className="sidebar__title">檢視面板</span>
+              <button
+                type="button"
+                className="sidebar__close"
+                onClick={toggleInspector}
+                aria-label="收合檢視面板"
+                title="收合檢視面板 (H / I)"
+              >
+                ×
+              </button>
+            </div>
             <HistogramPanel
               state={analysis?.state ?? EMPTY_ANALYSIS}
               tier={analysis?.tier ?? "fast"}
-              onHide={toggleInspector}
               raw={{
                 enabled: rawSensor.enabled,
                 data: rawSensor.data,
@@ -737,6 +711,7 @@ function App() {
         zoomPercent={viewer.percent}
         zoomMode={viewer.mode}
         tier={viewer.tier}
+        onToggleZoom={handleToggleZoom}
         onRate={(value) => handleRate(value, compareTargetPath)}
         onLabel={(value) => handleLabel(value, compareTargetPath)}
         appVersion={updater.currentVersion}

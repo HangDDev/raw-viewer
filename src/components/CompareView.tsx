@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
 
 import type { PeakingColor, PeakingSensitivity } from "../analysisMath";
@@ -44,6 +46,8 @@ interface CompareViewProps {
   peakingSensitivity: PeakingSensitivity;
   /** True while a modal dialog owns the keyboard. */
   shortcutsDisabled?: boolean;
+  /** Optional handle exposed so UI buttons (e.g. StatusBar) can toggle fit/100%. */
+  zoomHandleRef?: RefObject<PhotoCanvasHandle | null>;
   onStateChange: (state: PhotoCanvasState) => void;
   onAnalysisChange: (state: AnalysisState, tier: RenderTier) => void;
   onRate: (rating: number, path: string) => void;
@@ -103,6 +107,7 @@ export function CompareView({
   peakingColor,
   peakingSensitivity,
   shortcutsDisabled = false,
+  zoomHandleRef,
   onStateChange,
   onAnalysisChange,
   onRate,
@@ -127,6 +132,17 @@ export function CompareView({
   const rightPaneRef = useRef<HTMLDivElement>(null);
   const leftHandle = useRef<PhotoCanvasHandle | null>(null);
   const rightHandle = useRef<PhotoCanvasHandle | null>(null);
+
+  useImperativeHandle(
+    zoomHandleRef,
+    () => ({
+      toggleZoom: () => {
+        const handle = focusSide === "left" ? leftHandle.current : rightHandle.current;
+        handle?.toggleZoom();
+      },
+    }),
+    [focusSide],
+  );
 
   // The panes no longer share a width: each one is measured on its own so the
   // common fit follows the divider while it is dragged.

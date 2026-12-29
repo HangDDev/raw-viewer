@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { LABEL_VALUES, RATING_VALUES, type ChipJoin } from "../filterChips";
 import type { FilterState } from "../hooks/usePhotoLibrary";
@@ -58,6 +58,27 @@ export function FilterBar({
   const bothGroupsActive = filter.chips.ratings.length > 0 && filter.chips.labels.length > 0;
   const showQuery = queryOpen || filter.mode === "custom" || Boolean(filter.error);
 
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+
+  const syncOverflow = useCallback(() => {
+    const element = chipsRef.current;
+    if (!element) return;
+    const left = element.scrollLeft > 1;
+    const right = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+    setOverflow((previous) => (previous.left === left && previous.right === right ? previous : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const element = chipsRef.current;
+    if (!element) return undefined;
+
+    syncOverflow();
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [bothGroupsActive, hasActiveFilter, photos.length, showQuery, syncOverflow]);
+
   // Single O(N) pass over `photos` instead of 11 repeated scans per render.
   const counts = useMemo(() => {
     const ratings = new Map<number, number>();
@@ -72,9 +93,27 @@ export function FilterBar({
     return { ratings, labels };
   }, [photos]);
 
+  const chipsClassName = [
+    "filter-chips",
+    overflow.left ? "has-overflow-left" : "",
+    overflow.right ? "has-overflow-right" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div className="filter-bar">
-      <div className="filter-chips">
+      <div
+        ref={chipsRef}
+        className={chipsClassName}
+        onScroll={syncOverflow}
+        onWheel={(event) => {
+          const element = chipsRef.current;
+          if (!element || event.deltaY === 0 || element.scrollWidth <= element.clientWidth) return;
+          event.preventDefault();
+          element.scrollLeft += event.deltaY;
+        }}
+      >
         <span className="filter-group">星等</span>
 
         {RATING_VALUES.map((value) => {

@@ -165,7 +165,6 @@ raw-viewer/
 ### 已知限制
 
 - 溢出遮罩長邊上限 4096px（61MP 照片在 100% 檢視時約 1.46× 降採樣）。
-- 部分 WebView2 版本的 Worker 無法讀取 `preview://`，此時直方圖會顯示錯誤（尚未實作 blob fallback）。
 - 隔離的 undo stack 僅存於記憶體，關閉程式後清空。
 - 縮圖磁碟格式為 `RVTH2`；從更早版本升級時舊快取會自動失效並重建一次。
 - 不做 RAW 轉檔與修圖：感測器分析只用於直方圖判讀，不會輸出經去馬賽克處理的影像，也沒有鏡頭校正或色彩管理。
@@ -256,7 +255,6 @@ Because `bundle.createUpdaterArtifacts` is enabled, a local `npm run tauri build
 ### Known limitations
 
 - The clipping mask is capped at 4096 px on the long edge (~1.46× downsample on 61 MP at 100 %).
-- On some WebView2 builds the Web Worker cannot read `preview://`; the histogram then reports an error (blob fallback not implemented yet).
 - The reject undo stack lives in memory only.
 - Thumbnail disk entries use the `RVTH2` format — older caches are invalidated and rebuilt once after upgrading.
 - No RAW conversion or editing: the sensor analysis only feeds the histogram, no demosaiced image is produced, and there is no lens correction or colour management.

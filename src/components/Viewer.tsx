@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import type { PeakingColor, PeakingSensitivity } from "../analysisMath";
 import type { AnalysisState } from "../hooks/useImageAnalysis";
@@ -32,6 +32,8 @@ interface ViewerProps {
   peakingSensitivity: PeakingSensitivity;
   /** True while a modal dialog owns the keyboard. */
   shortcutsDisabled?: boolean;
+  /** Optional handle exposed so UI buttons (e.g. StatusBar) can toggle fit/100%. */
+  zoomHandleRef?: RefObject<PhotoCanvasHandle | null>;
   onAnalysisChange: (state: AnalysisState, tier: RenderTier) => void;
 }
 
@@ -58,9 +60,11 @@ export function Viewer({
   peakingColor,
   peakingSensitivity,
   shortcutsDisabled = false,
+  zoomHandleRef,
   onAnalysisChange,
 }: ViewerProps) {
-  const handleRef = useRef<PhotoCanvasHandle | null>(null);
+  const localHandleRef = useRef<PhotoCanvasHandle | null>(null);
+  const handleRef = zoomHandleRef ?? localHandleRef;
 
   // `Z` toggles between fit and 100%, never intercepting text input, modifiers
   // (e.g. Ctrl+Z) or active modal dialogs.
