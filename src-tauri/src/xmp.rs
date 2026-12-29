@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// XMP basic schema (`xmp:` and the legacy `xap:` prefix).
 pub const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
@@ -19,6 +20,11 @@ const LABELS: [&str; 4] = ["Red", "Yellow", "Green", "Blue"];
 
 /// `xmp:Rating` is clamped into `0..=5` (`0` = unrated).
 const MAX_RATING: i32 = 5;
+
+/// Upper bound for XMP sidecar reads so a corrupted huge file cannot OOM scan.
+const MAX_XMP_BYTES: u64 = 4 * 1024 * 1024;
+
+static TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RatingLabel {
@@ -56,6 +62,30 @@ pub fn find_sidecar(photo: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Reads a sidecar up to `MAX_XMP_BYTES` bytes.
+fn read_sidecar_bytes(sidecar: &Path) -> Result<Vec<u8>, std::io::Error> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(sidecar)?;
+    let metadata = file.metadata()?;
+    if metadata.len() > MAX_XMP_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "XMP 檔案過大，已略過",
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(MAX_XMP_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_XMP_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "XMP 檔案過大，已略過",
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Reads the rating and label of a photo, defaulting to "unrated" when there is
 /// no sidecar or it cannot be parsed.
 pub fn read_rating_label(photo: &Path) -> RatingLabel {
@@ -63,7 +93,7 @@ pub fn read_rating_label(photo: &Path) -> RatingLabel {
         return RatingLabel::default();
     };
 
-    let Ok(bytes) = std::fs::read(&sidecar) else {
+    let Ok(bytes) = read_sidecar_bytes(&sidecar) else {
         return RatingLabel::default();
     };
     let Ok(text) = String::from_utf8(bytes) else {
@@ -197,7 +227,9 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
             .find(|attribute| attribute.namespace() == Some(XMP_NS) && attribute.name() == name);
         let Some(attribute) = attribute else { continue };
 
-        if attribute.value() == value.unwrap_or_default() {
+        if let Some(expected) = value
+            && attribute.value() == expected
+        {
             return Ok(None);
         }
 
@@ -221,7 +253,9 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
         });
         let Some(element) = element else { continue };
 
-        if element.text().map(str::trim) == value {
+        if let Some(expected) = value
+            && element.text().map(str::trim) == Some(expected)
+        {
             return Ok(None);
         }
 
@@ -253,10 +287,21 @@ fn patch(text: &str, field: Field, value: Option<&str>) -> Result<Option<String>
     let insert_at = start_tag_insert_position(text, description.range().start)
         .ok_or_else(|| "無法定位 XMP 標籤結尾，已保留原檔".to_string())?;
 
-    // Reuse the prefix already bound to the XMP namespace, if any.
-    let (declaration, prefix) = match description.lookup_prefix(XMP_NS) {
+    // Reuse a non-empty prefix already bound to the XMP namespace; XML
+    // attributes cannot use a default (empty) namespace prefix.
+    let (declaration, prefix) = match description
+        .lookup_prefix(XMP_NS)
+        .filter(|prefix| !prefix.is_empty())
+    {
         Some(prefix) => (String::new(), prefix.to_string()),
-        None => (format!(" xmlns:xmp=\"{XMP_NS}\""), "xmp".to_string()),
+        None => {
+            let prefix = if description.lookup_namespace_uri(Some("xmp")).is_none() {
+                "xmp"
+            } else {
+                "xmp_rv"
+            };
+            (format!(" xmlns:{prefix}=\"{XMP_NS}\""), prefix.to_string())
+        }
     };
 
     let mut patched = text.to_string();
@@ -349,7 +394,7 @@ fn write_field(photo: &Path, field: Field, value: Option<&str>) -> Result<Rating
     }
 
     let sidecar = find_sidecar(photo).unwrap_or_else(|| default_sidecar(photo));
-    let text = match std::fs::read(&sidecar) {
+    let text = match read_sidecar_bytes(&sidecar) {
         Ok(bytes) => {
             String::from_utf8(bytes).map_err(|_| "XMP 不是有效的 UTF-8，已保留原檔".to_string())?
         }
@@ -391,7 +436,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .ok_or_else(|| "XMP 路徑沒有父目錄".to_string())?;
     std::fs::create_dir_all(parent).map_err(|error| format!("無法建立目錄：{error}"))?;
 
-    let temporary = path.with_extension(format!("xmp.{}.tmp", std::process::id()));
+    let seq = TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_extension(format!("xmp.{}.{seq}.tmp", std::process::id()));
     std::fs::write(&temporary, bytes).map_err(|error| format!("無法寫入暫存 XMP：{error}"))?;
 
     std::fs::rename(&temporary, path).map_err(|error| {
@@ -662,5 +708,32 @@ mod tests {
         assert!(!dir.join("DSC5.xmp").exists(), "nothing should be written");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patches_when_xmp_is_bound_as_default_namespace() {
+        let source = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns="http://ns.adobe.com/xap/1.0/"/></rdf:RDF>"#;
+        let patched = patch(source, Field::Rating, Some("4"))
+            .expect("patch should succeed")
+            .expect("value should change");
+
+        assert!(!patched.contains(" :Rating="), "must never emit empty prefix");
+        let parsed = roxmltree::Document::parse(&patched).expect("must remain well-formed XML");
+        assert_eq!(from_document(&parsed).rating, 4);
+    }
+
+    #[test]
+    fn clears_empty_label_attributes_and_elements() {
+        let empty_attr = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label=""/></rdf:RDF>"#;
+        let patched_attr = patch(empty_attr, Field::Label, None)
+            .expect("patch should succeed")
+            .expect("empty attribute should be removed");
+        assert!(!patched_attr.contains("xmp:Label"));
+
+        let empty_elem = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:Label/></rdf:Description></rdf:RDF>"#;
+        let patched_elem = patch(empty_elem, Field::Label, None)
+            .expect("patch should succeed")
+            .expect("empty element should be removed");
+        assert!(!patched_elem.contains("xmp:Label"));
     }
 }

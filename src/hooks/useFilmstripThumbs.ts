@@ -37,14 +37,20 @@ export function useFilmstripThumbs(
 
     if (missing.length === 0) return undefined;
 
-    missing.forEach((path) => inFlightRef.current.add(path));
     const pending = missing;
 
     void (async () => {
       for (let offset = 0; offset < pending.length; offset += BATCH_SIZE) {
         if (controller.signal.aborted) return;
 
-        const chunk = pending.slice(offset, offset + BATCH_SIZE);
+        // Track in-flight paths per chunk so an early abort never strands
+        // unstarted chunks permanently inside `inFlightRef`.
+        const chunk = pending
+          .slice(offset, offset + BATCH_SIZE)
+          .filter((path) => !hasThumb(path) && !inFlightRef.current.has(path));
+        if (chunk.length === 0) continue;
+
+        chunk.forEach((path) => inFlightRef.current.add(path));
         try {
           const payloads = await fetchThumbs(chunk);
           if (controller.signal.aborted) return;

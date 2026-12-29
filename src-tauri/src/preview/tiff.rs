@@ -19,6 +19,9 @@ const TAG_JPEG_LENGTH: u16 = 0x0202;
 const MAX_IFD_CHAIN: usize = 8;
 const MAX_SUB_IFD_DEPTH: u32 = 3;
 const MAX_SUB_IFDS_PER_ENTRY: u64 = 8;
+const MAX_IFD_ENTRIES: usize = 512;
+const MAX_SUB_IFDS_PER_IFD: usize = 16;
+const MAX_TOTAL_IFDS: usize = 64;
 
 /// One embedded JPEG found inside the container.
 pub struct Candidate<'a> {
@@ -215,13 +218,17 @@ struct Scan<'r, 'a> {
 
 impl<'r, 'a> Scan<'r, 'a> {
     fn walk_chain(&mut self, first_ifd: usize, depth: u32) {
-        if depth > MAX_SUB_IFD_DEPTH || !self.visited.insert(first_ifd) {
+        if depth > MAX_SUB_IFD_DEPTH {
             return;
         }
 
         let mut ifd = first_ifd;
         for _ in 0..MAX_IFD_CHAIN {
-            if ifd == 0 || ifd >= self.reader.data.len() {
+            if ifd == 0
+                || ifd >= self.reader.data.len()
+                || self.visited.len() >= MAX_TOTAL_IFDS
+                || !self.visited.insert(ifd)
+            {
                 break;
             }
             match self.read_ifd(ifd, depth) {
@@ -245,6 +252,10 @@ impl<'r, 'a> Scan<'r, 'a> {
             let next_pos = entries_start.checked_add(count.checked_mul(12)?)?;
             (count, entries_start, next_pos, 12usize)
         };
+
+        if count > MAX_IFD_ENTRIES {
+            return None;
+        }
 
         let next_ifd = if reader.big_tiff {
             usize::try_from(reader.u64(next_pos)?).ok()?
@@ -277,7 +288,12 @@ impl<'r, 'a> Scan<'r, 'a> {
                 }
                 TAG_SUB_IFDS => {
                     for sub_index in 0..entry.count.min(MAX_SUB_IFDS_PER_ENTRY) {
-                        if let Some(offset) = reader.entry_uint(&entry, sub_index as usize) {
+                        if sub_ifds.len() >= MAX_SUB_IFDS_PER_IFD {
+                            break;
+                        }
+                        if let Some(offset) = reader.entry_uint(&entry, sub_index as usize)
+                            && !sub_ifds.contains(&offset)
+                        {
                             sub_ifds.push(offset);
                         }
                     }
@@ -444,5 +460,25 @@ mod tests {
     #[test]
     fn rejects_non_tiff_input() {
         assert!(candidates(b"not a tiff file at all").is_empty());
+    }
+
+    #[test]
+    fn rejects_self_looping_and_oversized_ifd_counts() {
+        // Classic TIFF whose IFD0 points next_ifd back to itself (offset 8).
+        let mut looping = Vec::new();
+        looping.extend_from_slice(b"II");
+        looping.extend_from_slice(&42u16.to_le_bytes());
+        looping.extend_from_slice(&8u32.to_le_bytes());
+        looping.extend_from_slice(&0u16.to_le_bytes());
+        looping.extend_from_slice(&8u32.to_le_bytes());
+        assert!(candidates(&looping).is_empty());
+
+        // Classic TIFF with absurd entry count > MAX_IFD_ENTRIES.
+        let mut huge = vec![0u8; 8 + 2 + (MAX_IFD_ENTRIES + 5) * 12 + 4];
+        huge[0..2].copy_from_slice(b"II");
+        huge[2..4].copy_from_slice(&42u16.to_le_bytes());
+        huge[4..8].copy_from_slice(&8u32.to_le_bytes());
+        huge[8..10].copy_from_slice(&((MAX_IFD_ENTRIES + 5) as u16).to_le_bytes());
+        assert!(candidates(&huge).is_empty());
     }
 }

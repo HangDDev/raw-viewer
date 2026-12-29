@@ -371,13 +371,28 @@ pub fn is_lightroom(editor: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// `directory/name`, or `directory/name (2).ext` when that name is taken.
-pub fn unique_destination(directory: &Path, name: &str) -> PathBuf {
-    let candidate = directory.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
+/// True when `folder` is already a `_Selected` staging directory.
+pub fn is_selected_folder(folder: &Path) -> bool {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(SELECTED_FOLDER))
+}
 
+/// `directory/name`, or `directory/name (2).ext` when that name is taken.
+///
+/// Never silently overwrites an existing file.
+pub fn unique_destination(directory: &Path, name: &str) -> Result<PathBuf, String> {
+    unique_paired_destination(directory, name, false).map(|(photo, _)| photo)
+}
+
+/// Reserves a collision-free slot for `name` and (when `with_sidecar` is true)
+/// its matching `stem.xmp` sidecar.
+fn unique_paired_destination(
+    directory: &Path,
+    name: &str,
+    with_sidecar: bool,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
     let path = Path::new(name);
     let stem = path
         .file_stem()
@@ -385,35 +400,77 @@ pub fn unique_destination(directory: &Path, name: &str) -> PathBuf {
         .unwrap_or(name);
     let extension = path.extension().and_then(|value| value.to_str());
 
-    for index in 2..10_000u32 {
-        let renamed = match extension {
-            Some(extension) => format!("{stem} ({index}).{extension}"),
-            None => format!("{stem} ({index})"),
+    for index in 1..10_000u32 {
+        let candidate = if index == 1 {
+            directory.join(name)
+        } else {
+            let renamed = match extension {
+                Some(extension) => format!("{stem} ({index}).{extension}"),
+                None => format!("{stem} ({index})"),
+            };
+            directory.join(renamed)
         };
-        let candidate = directory.join(renamed);
-        if !candidate.exists() {
-            return candidate;
+
+        if candidate.exists() {
+            continue;
         }
+
+        if with_sidecar {
+            let sidecar = sidecar_name(&candidate);
+            if sidecar.exists() {
+                continue;
+            }
+            return Ok((candidate, Some(sidecar)));
+        }
+
+        return Ok((candidate, None));
     }
 
-    directory.join(name)
+    Err(format!("目標目錄同名檔案過多，無法安全移動 {name}"))
+}
+
+enum StagedAction {
+    Moved { from: PathBuf, to: PathBuf },
+    Copied { to: PathBuf },
+}
+
+fn rollback_staged(actions: &[StagedAction]) {
+    for action in actions.iter().rev() {
+        match action {
+            StagedAction::Moved { from, to } => {
+                let _ = crate::reject::move_with_retry(to, from);
+            }
+            StagedAction::Copied { to } => {
+                let _ = std::fs::remove_file(to);
+            }
+        }
+    }
 }
 
 /// Moves the photos and their sidecars into `<folder>/_Selected`.
 ///
 /// The returned paths are the ones inside `_Selected`; Lightroom receives the
-/// first of them, so its import dialog only offers this batch. A same-volume
-/// `rename` is instant, and no original is ever overwritten.
+/// first of them, so its import dialog only offers this batch. Uses retry on
+/// transient Windows locks, prevents nested `_Selected`, keeps sidecars paired
+/// without overwriting, and rolls back the entire batch on any mid-batch error.
 pub fn stage_selected(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut staged = Vec::with_capacity(paths.len());
+    let mut actions: Vec<StagedAction> = Vec::with_capacity(paths.len() * 2);
 
     for photo in paths {
         let Some(parent) = photo.parent() else {
             continue;
         };
+        if is_selected_folder(parent) {
+            rollback_staged(&actions);
+            return Err("目前已在 _Selected 目錄中，不支援再次暫存".to_string());
+        }
+
         let directory = parent.join(SELECTED_FOLDER);
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| format!("無法建立 {}：{error}", directory.display()))?;
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            rollback_staged(&actions);
+            return Err(format!("無法建立 {}：{error}", directory.display()));
+        }
 
         let Some(name) = photo.file_name().and_then(|value| value.to_str()) else {
             continue;
@@ -422,14 +479,53 @@ pub fn stage_selected(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
             continue;
         }
 
-        let destination = unique_destination(&directory, name);
-        std::fs::rename(photo, &destination)
-            .map_err(|error| format!("無法移動 {}：{error}", photo.display()))?;
+        let sidecar = crate::xmp::find_sidecar(photo);
+        let (destination, sidecar_target) =
+            match unique_paired_destination(&directory, name, sidecar.is_some()) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    rollback_staged(&actions);
+                    return Err(error);
+                }
+            };
 
-        // The sidecar must follow the (possibly renamed) photo.
-        if let Some(sidecar) = crate::xmp::find_sidecar(photo) {
-            let target = sidecar_name(&destination);
-            let _ = std::fs::rename(&sidecar, target);
+        if let Err(error) = crate::reject::move_with_retry(photo, &destination) {
+            rollback_staged(&actions);
+            return Err(error);
+        }
+        actions.push(StagedAction::Moved {
+            from: photo.clone(),
+            to: destination.clone(),
+        });
+
+        // The sidecar must follow the (possibly renamed) photo. When an
+        // unstaged RAW+JPEG sibling stays in `parent`, copy the shared stem
+        // sidecar instead of stealing it from the sibling.
+        if let (Some(sidecar), Some(target)) = (sidecar, sidecar_target) {
+            let is_stem_sidecar = crate::xmp::sidecar_candidates(photo)
+                .first()
+                .is_some_and(|candidate| candidate == &sidecar);
+            let shared_with_unstaged_sibling =
+                is_stem_sidecar && crate::reject::has_sibling_photo(photo, paths);
+
+            let sidecar_result = if shared_with_unstaged_sibling {
+                std::fs::copy(&sidecar, &target)
+                    .map(|_| StagedAction::Copied { to: target })
+                    .map_err(|error| format!("無法複製 {}：{error}", sidecar.display()))
+            } else {
+                crate::reject::move_with_retry(&sidecar, &target).map(|()| StagedAction::Moved {
+                    from: sidecar,
+                    to: target,
+                })
+            };
+
+            match sidecar_result {
+                Ok(action) => actions.push(action),
+                Err(error) => {
+                    rollback_staged(&actions);
+                    return Err(error);
+                }
+            }
         }
 
         staged.push(destination);
@@ -476,21 +572,32 @@ pub fn restore_selected(folder: &Path) -> Result<usize, String> {
         let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
             continue;
         };
-        let destination = unique_destination(folder, name);
-        if std::fs::rename(&path, &destination).is_err() {
+
+        if is_sidecar(&path) {
+            let Ok(destination) = unique_destination(folder, name) else {
+                continue;
+            };
+            let _ = crate::reject::move_with_retry(&path, &destination);
             continue;
         }
 
-        // Only photos are counted; their sidecar travels in the same pass.
-        if is_sidecar(&path) {
+        let sidecar = sidecar_name(&path);
+        let has_sidecar = sidecar.is_file() && !handled.contains(&sidecar);
+        let Ok((destination, sidecar_target)) =
+            unique_paired_destination(folder, name, has_sidecar)
+        else {
+            continue;
+        };
+
+        if crate::reject::move_with_retry(&path, &destination).is_err() {
             continue;
         }
         restored += 1;
 
-        let sidecar = sidecar_name(&path);
-        if sidecar.is_file() {
-            let _ = std::fs::rename(&sidecar, sidecar_name(&destination));
-            handled.push(sidecar);
+        if has_sidecar && let Some(target) = sidecar_target {
+            if crate::reject::move_with_retry(&sidecar, &target).is_ok() {
+                handled.push(sidecar);
+            }
         }
     }
 
@@ -669,11 +776,20 @@ mod tests {
         let directory = temp_dir("unique");
         std::fs::write(directory.join("a.cr3"), b"x").expect("write");
 
-        assert_eq!(unique_destination(&directory, "b.cr3"), directory.join("b.cr3"));
-        assert_eq!(unique_destination(&directory, "a.cr3"), directory.join("a (2).cr3"));
+        assert_eq!(
+            unique_destination(&directory, "b.cr3").unwrap(),
+            directory.join("b.cr3")
+        );
+        assert_eq!(
+            unique_destination(&directory, "a.cr3").unwrap(),
+            directory.join("a (2).cr3")
+        );
 
         std::fs::write(directory.join("a (2).cr3"), b"x").expect("write");
-        assert_eq!(unique_destination(&directory, "a.cr3"), directory.join("a (3).cr3"));
+        assert_eq!(
+            unique_destination(&directory, "a.cr3").unwrap(),
+            directory.join("a (3).cr3")
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -743,6 +859,65 @@ mod tests {
         let folder = temp_dir("restore-empty");
         assert_eq!(restore_selected(&folder).expect("restore"), 0);
         assert_eq!(count_selected(&folder), 0);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn refuses_to_nest_selected_folders() {
+        let folder = temp_dir("stage-nested");
+        let selected = folder.join(SELECTED_FOLDER);
+        std::fs::create_dir_all(&selected).unwrap();
+        let photo = selected.join("IMG_0001.CR3");
+        std::fs::write(&photo, b"raw").unwrap();
+
+        let error = stage_selected(std::slice::from_ref(&photo)).expect_err("must refuse nesting");
+        assert!(error.contains("_Selected"));
+        assert!(photo.is_file());
+        assert!(!selected.join(SELECTED_FOLDER).exists());
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn staging_rolls_back_previous_moves_when_a_later_file_fails() {
+        let folder = temp_dir("stage-rollback");
+        let first = folder.join("IMG_0001.CR3");
+        let first_xmp = folder.join("IMG_0001.xmp");
+        let missing = folder.join("IMG_0002.CR3");
+        std::fs::write(&first, b"raw1").unwrap();
+        std::fs::write(&first_xmp, b"<xmp>1</xmp>").unwrap();
+
+        let result = stage_selected(&[first.clone(), missing]);
+        assert!(result.is_err());
+        assert!(first.is_file(), "first photo must be rolled back");
+        assert!(first_xmp.is_file(), "first sidecar must be rolled back");
+        assert_eq!(count_selected(&folder), 0);
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn restore_never_overwrites_an_existing_sidecar() {
+        let folder = temp_dir("restore-xmp-clash");
+        let selected = folder.join(SELECTED_FOLDER);
+        std::fs::create_dir_all(&selected).unwrap();
+        std::fs::write(selected.join("IMG_0001.CR3"), b"staged").unwrap();
+        std::fs::write(selected.join("IMG_0001.xmp"), b"<xmp>staged</xmp>").unwrap();
+        // Unrelated sidecar already occupying the original stem in `folder`.
+        std::fs::write(folder.join("IMG_0001.xmp"), b"<xmp>existing</xmp>").unwrap();
+
+        let restored = restore_selected(&folder).expect("restore");
+        assert_eq!(restored, 1);
+        assert_eq!(
+            std::fs::read(folder.join("IMG_0001.xmp")).unwrap(),
+            b"<xmp>existing</xmp>"
+        );
+        assert!(folder.join("IMG_0001 (2).CR3").is_file());
+        assert_eq!(
+            std::fs::read(folder.join("IMG_0001 (2).xmp")).unwrap(),
+            b"<xmp>staged</xmp>"
+        );
+
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -17,6 +17,7 @@ use crate::preview::{self, Tier};
 use crate::raw_analysis::RawAnalysisCache;
 use crate::reject::RejectStack;
 use crate::scheduler::PrefetchScheduler;
+use crate::scope::ScopeGuard;
 use crate::thumb_cache::ThumbCache;
 use crate::xmp::XmpStore;
 
@@ -86,6 +87,8 @@ pub struct AppState {
     pub rejects: RejectStack,
     /// On-demand sensor analysis (only touched when the user asks for it).
     pub raw: RawAnalysisCache,
+    /// Path and external editor authorization boundary.
+    pub scope: ScopeGuard,
 }
 
 impl AppState {
@@ -97,7 +100,20 @@ impl AppState {
             xmp: XmpStore::new(),
             rejects: RejectStack::new(),
             raw: RawAnalysisCache::new(),
+            scope: ScopeGuard::new(),
         }
+    }
+
+    /// Drops in-memory previews for a path after it moved or changed on disk.
+    pub fn invalidate_path(&self, path: &Path) {
+        self.cache.invalidate(path);
+        self.thumbs.invalidate(path);
+    }
+
+    /// Drops all in-memory previews (e.g. after restoring a staged batch).
+    pub fn invalidate_all_memory(&self) {
+        self.cache.clear();
+        self.thumbs.clear_memory();
     }
 }
 
@@ -189,6 +205,21 @@ impl PreviewCache {
             bytes: inner.bytes,
             capacity: inner.entries.cap().get(),
         }
+    }
+
+    /// Removes a cached preview when the underlying file moved or changed.
+    pub fn invalidate(&self, path: &Path) {
+        let mut inner = self.lock();
+        if let Some(evicted) = inner.entries.pop(path) {
+            inner.bytes = inner.bytes.saturating_sub(evicted.byte_len());
+        }
+    }
+
+    /// Clears all in-memory full previews.
+    pub fn clear(&self) {
+        let mut inner = self.lock();
+        inner.entries.clear();
+        inner.bytes = 0;
     }
 
     #[cfg(test)]

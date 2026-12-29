@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { open } from "@tauri-apps/plugin-dialog";
-
 import {
   getImageInfo,
   listImages,
+  pickFolder,
+  previewUrl,
   rejectDepth,
   rejectPhoto,
   setLabel,
@@ -22,7 +22,7 @@ import {
   type ChipSelection,
 } from "../filterChips";
 import { FilterSyntaxError, evaluateFilter, parseFilter, type FilterNode } from "../filterParser";
-import { hasThumb } from "../imageCache";
+import { clearImageCache, hasThumb, invalidateThumb } from "../imageCache";
 import type { ImageInfo, PhotoEntry } from "../types";
 import { useDebouncedValue } from "./useDebouncedValue";
 
@@ -136,6 +136,9 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
   const infoRequests = useRef<Set<string>>(new Set());
   /** Sidecar writes still in flight, awaited by `flushMarks`. */
   const pendingWrites = useRef<Set<Promise<unknown>>>(new Set());
+  /** Per-path write generations so stale failures never roll back newer marks. */
+  const ratingSeqRef = useRef<Map<string, number>>(new Map());
+  const labelSeqRef = useRef<Map<string, number>>(new Map());
 
   /** Remembers a sidecar write so a later `flushMarks` can wait for it. */
   const trackWrite = useCallback((task: Promise<unknown>) => {
@@ -150,13 +153,14 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
 
   const openFolder = useCallback(async () => {
     try {
-      const selection = await open({ directory: true, multiple: false, title: "選擇照片資料夾" });
+      const selection = await pickFolder();
       if (typeof selection !== "string") return;
 
       setIsScanning(true);
       setError(null);
 
       const entries = await listImages(selection);
+      clearImageCache();
       setFolder(selection);
       setPhotos(entries);
       setFilterState(initialFilter());
@@ -165,6 +169,8 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
       setIndex(0);
       setInfos({});
       infoRequests.current.clear();
+      ratingSeqRef.current.clear();
+      labelSeqRef.current.clear();
 
       void rejectDepth()
         .then(setUndoDepth)
@@ -301,11 +307,14 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
       const target = photo.path;
       const clamped = Math.max(0, Math.min(5, Math.round(rating)));
       const previous = photo.rating;
+      const seq = (ratingSeqRef.current.get(target) ?? 0) + 1;
+      ratingSeqRef.current.set(target, seq);
 
       patchPhoto(target, { rating: clamped });
 
       const write = setRating(target, clamped)
         .then((meta) => {
+          if (ratingSeqRef.current.get(target) !== seq) return;
           setPhotos((list) =>
             list.map((item) =>
               item.path === target && item.rating === clamped
@@ -318,7 +327,9 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           }
         })
         .catch((cause: unknown) => {
-          patchPhoto(target, { rating: previous });
+          if (ratingSeqRef.current.get(target) === seq) {
+            patchPhoto(target, { rating: previous });
+          }
           notify(`星等寫入失敗：${describe(cause)}`, "error");
         });
 
@@ -334,11 +345,14 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
 
       const target = photo.path;
       const previous = photo.label;
+      const seq = (labelSeqRef.current.get(target) ?? 0) + 1;
+      labelSeqRef.current.set(target, seq);
 
       patchPhoto(target, { label: nextLabel });
 
       const write = setLabel(target, nextLabel)
         .then((meta) => {
+          if (labelSeqRef.current.get(target) !== seq) return;
           setPhotos((list) =>
             list.map((item) =>
               item.path === target && item.label === nextLabel
@@ -351,7 +365,9 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           }
         })
         .catch((cause: unknown) => {
-          patchPhoto(target, { label: previous });
+          if (labelSeqRef.current.get(target) === seq) {
+            patchPhoto(target, { label: previous });
+          }
           notify(`顏色標籤寫入失敗：${describe(cause)}`, "error");
         });
 
@@ -366,9 +382,11 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
       if (!photo) return;
 
       void rejectPhoto(photo.path)
-        .then(() => {
+        .then((result) => {
+          invalidateThumb(photo.path, previewUrl(photo.path));
+          infoRequests.current.delete(photo.path);
           setPhotos((list) => list.filter((item) => item.path !== photo.path));
-          setUndoDepth((depth) => depth + 1);
+          setUndoDepth(result.depth);
           notify(`已隔離 ${photo.name}（Ctrl+Z 可復原）`);
         })
         .catch((cause: unknown) => {
@@ -386,6 +404,8 @@ export function usePhotoLibrary(notify: Notice): PhotoLibrary {
           return;
         }
 
+        invalidateThumb(restored.path, previewUrl(restored.path));
+        infoRequests.current.delete(restored.path);
         setUndoDepth((depth) => Math.max(0, depth - 1));
         setPhotos((list) => sortPhotos([...list.filter((item) => item.path !== restored.path), restored]));
 

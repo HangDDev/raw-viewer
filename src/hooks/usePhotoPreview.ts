@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 
 import { fetchThumbs, previewUrl } from "../api";
-import { getDecodedFull, getThumb, putThumb, rememberDecodedFull, touchThumb } from "../imageCache";
+import {
+  getDecodedFull,
+  getThumb,
+  pinThumb,
+  putThumb,
+  rememberDecodedFull,
+  touchThumb,
+  unpinThumb,
+} from "../imageCache";
 import type { PhotoEntry } from "../types";
 
 export type RenderTier = "fast" | "full";
@@ -60,6 +68,12 @@ export function usePhotoPreview({ photo, thumbsVersion, onThumbsReady }: Options
   useEffect(() => {
     onThumbsReadyRef.current = onThumbsReady;
   }, [onThumbsReady]);
+
+  // Keep the displayed photo's Blob URL alive for as long as this pane mounts it.
+  useEffect(() => {
+    pinThumb(photo.path);
+    return () => unpinThumb(photo.path);
+  }, [photo.path]);
 
   // ---- fast tier: paint the lightweight preview as soon as it is cached ----
   useEffect(() => {

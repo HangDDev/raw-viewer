@@ -13,7 +13,17 @@ import type {
 /** Must match `PREVIEW_SCHEME` in `src-tauri/src/lib.rs`. */
 const PREVIEW_PROTOCOL = "preview";
 
-/** Lists the supported RAW / JPEG files of a folder. */
+/** Opens the native folder dialog in Rust and authorizes that folder. */
+export function pickFolder(): Promise<string | null> {
+  return invoke<string | null>("pick_folder");
+}
+
+/** Opens the native executable picker in Rust and trusts the chosen binary. */
+export function pickCustomEditor(): Promise<string | null> {
+  return invoke<string | null>("pick_custom_editor");
+}
+
+/** Lists the supported RAW / JPEG files of the currently authorized folder. */
 export function listImages(folder: string): Promise<PhotoEntry[]> {
   return invoke<PhotoEntry[]>("scan_folder", { path: folder });
 }
@@ -33,22 +43,26 @@ export async function fetchThumbs(paths: string[]): Promise<ThumbPayload[]> {
   if (paths.length === 0) return [];
 
   const buffer = await invoke<ArrayBuffer>("fetch_thumbs", { paths });
+  if (buffer.byteLength < 4) return [];
   const view = new DataView(buffer);
   const jsonLength = view.getUint32(0, true);
+  if (4 + jsonLength > buffer.byteLength) return [];
   const json = new TextDecoder().decode(new Uint8Array(buffer, 4, jsonLength));
   const metas = JSON.parse(json) as ThumbMeta[];
   const payloadStart = 4 + jsonLength;
 
-  return metas.map((meta) => ({
-    path: meta.path,
-    width: meta.width,
-    height: meta.height,
-    orientation: meta.orientation,
-    fullWidth: meta.fullWidth,
-    fullHeight: meta.fullHeight,
-    generated: meta.generated,
-    blob: new Blob([new Uint8Array(buffer, payloadStart + meta.offset, meta.length)], { type: "image/jpeg" }),
-  }));
+  return metas
+    .filter((meta) => payloadStart + meta.offset + meta.length <= buffer.byteLength)
+    .map((meta) => ({
+      path: meta.path,
+      width: meta.width,
+      height: meta.height,
+      orientation: meta.orientation,
+      fullWidth: meta.fullWidth,
+      fullHeight: meta.fullHeight,
+      generated: meta.generated,
+      blob: new Blob([new Uint8Array(buffer, payloadStart + meta.offset, meta.length)], { type: "image/jpeg" }),
+    }));
 }
 
 /** Registers the sliding window so the backend workers extract it. */
@@ -74,6 +88,7 @@ export function setLabel(path: string, label: string | null): Promise<PhotoMeta>
 export interface RejectResult {
   rejectedPath: string;
   name: string;
+  depth: number;
 }
 
 /** Moves the photo (and its sidecar) into the `_Rejected` folder. */

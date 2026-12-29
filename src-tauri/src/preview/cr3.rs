@@ -15,6 +15,9 @@ use super::cr3_index;
 const MAX_DEPTH: u32 = 6;
 /// The proprietary header in front of the embedded JPEG is always tiny.
 const MAX_HEADER_SEARCH: usize = 256;
+/// Upper bound on fallback box scans so crafted files cannot cause O(N^2) work.
+const MAX_FALLBACK_BOX_CHECKS: usize = 64;
+const MAX_FALLBACK_FOUND: usize = 16;
 
 const CONTAINERS: [&[u8; 4]; 8] = [
     b"moov", b"trak", b"mdia", b"minf", b"stbl", b"dinf", b"edts", b"mvex",
@@ -155,13 +158,29 @@ fn consider<'a>(
         return;
     }
 
-    let Some(stream) = jpeg::find_stream(&data[payload_start..payload_end], MAX_HEADER_SEARCH)
-    else {
+    let window = &data[payload_start..payload_end];
+    // Locate SOI within the small proprietary header first and validate SOF in
+    // O(1) before scanning backwards for EOI.
+    let search_limit = MAX_HEADER_SEARCH.min(window.len());
+    let mut soi = None;
+    let mut index = 0usize;
+    while index + 2 < search_limit {
+        if window[index] == 0xFF && window[index + 1] == 0xD8 && window[index + 2] == 0xFF {
+            soi = Some(index);
+            break;
+        }
+        index += 1;
+    }
+    let Some(soi) = soi else {
         return;
     };
-    let area = jpeg::dimensions(stream)
-        .map(|(width, height)| u64::from(width) * u64::from(height))
-        .unwrap_or(0);
+    let Some((width, height)) = jpeg::dimensions(&window[soi..]) else {
+        return;
+    };
+    let Some(stream) = jpeg::find_stream(&window[soi..], 4) else {
+        return;
+    };
+    let area = u64::from(width) * u64::from(height);
 
     if found
         .iter()
@@ -179,7 +198,11 @@ fn scan_for_preview_boxes<'a>(data: &'a [u8], found: &mut Vec<(&'a [u8], u64)>) 
         return;
     }
 
+    let mut checks = 0usize;
     for (index, window) in data.windows(4).enumerate() {
+        if checks >= MAX_FALLBACK_BOX_CHECKS || found.len() >= MAX_FALLBACK_FOUND {
+            break;
+        }
         let typ = [window[0], window[1], window[2], window[3]];
         if typ != *b"PRVW" && typ != *b"THMB" {
             continue;
@@ -196,11 +219,15 @@ fn scan_for_preview_boxes<'a>(data: &'a [u8], found: &mut Vec<(&'a [u8], u64)>) 
         }
 
         let payload_start = index + 4;
-        let payload_end = (index - 4 + size).min(data.len());
+        let payload_end = (index - 4)
+            .checked_add(size)
+            .map(|end| end.min(data.len()))
+            .unwrap_or(data.len());
         if payload_start >= payload_end {
             continue;
         }
 
+        checks += 1;
         consider(data, payload_start, payload_end, found);
     }
 }

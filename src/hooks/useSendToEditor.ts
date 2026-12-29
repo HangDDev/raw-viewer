@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { open } from "@tauri-apps/plugin-dialog";
-
-import { countSelectedPhotos, detectPhotoEditors, openInEditor, restoreSelectedPhotos } from "../api";
+import {
+  countSelectedPhotos,
+  detectPhotoEditors,
+  openInEditor,
+  pickCustomEditor,
+  restoreSelectedPhotos,
+} from "../api";
+import { clearImageCache } from "../imageCache";
 import {
   SYSTEM_CHOICE,
   customChoice,
@@ -130,12 +135,7 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
 
   const pickCustom = useCallback(async () => {
     try {
-      const selection = await open({
-        multiple: false,
-        directory: false,
-        title: "選擇修圖程式",
-        filters: [{ name: "可執行檔", extensions: ["exe"] }],
-      });
+      const selection = await pickCustomEditor();
       if (typeof selection !== "string") return;
       choose(customChoice(selection));
     } catch (cause) {
@@ -175,6 +175,7 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
         );
 
         if (stage) {
+          clearImageCache();
           refreshStaged();
           await onChanged();
         }
@@ -206,7 +207,10 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
       const count = await restoreSelectedPhotos(folder);
       notify(count > 0 ? restoreToast(count) : "沒有需要還原的照片");
       refreshStaged();
-      if (count > 0) await onChanged();
+      if (count > 0) {
+        clearImageCache();
+        await onChanged();
+      }
     } catch (cause) {
       notify(`還原失敗：${describe(cause)}`, "error");
     } finally {

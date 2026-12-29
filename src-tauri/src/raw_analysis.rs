@@ -165,13 +165,23 @@ pub fn analyse(path: &Path) -> Result<RawSensorAnalysis, String> {
         Err(_) => return Ok(RawSensorAnalysis::unsupported(false)),
     };
 
-    if image.cpp != 1 || image.width == 0 || image.height == 0 {
-        // Foveon / linear DNG: no single plane Bayer layout to sample.
+    if image.cpp != 1
+        || image.width == 0
+        || image.height == 0
+        || image.camera.cfa.width != 2
+        || image.camera.cfa.height != 2
+    {
+        // Foveon, linear DNG or non-Bayer CFA (e.g. Fujifilm X-Trans 6x6):
+        // no 2x2 Bayer plane to sample cleanly.
         return Ok(RawSensorAnalysis::unsupported(true));
     }
 
+    let rawler::RawImageData::Integer(ref pixels) = image.data else {
+        // Floating-point DNGs cannot be sampled as u16 without panicking.
+        return Ok(RawSensorAnalysis::unsupported(true));
+    };
+
     let (width, height) = (image.width, image.height);
-    let pixels = image.pixels_u16();
     // A 2x2 stride samples one 2x2 quad per 4x4 block (~11 M samples at 45 MP);
     // very large sensors drop to one quad per 8x8 block.
     let stride = if (width as u64 * height as u64) > LARGE_SENSOR_PIXELS {

@@ -2,9 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getThumb } from "../imageCache";
 import { useFilmstripThumbs } from "../hooks/useFilmstripThumbs";
+import { orientationFromExif } from "../hooks/useZoomPan";
 import type { PhotoEntry } from "../types";
 import { computeWindow, scrollLeftForCentered } from "../virtualWindow";
 import { labelColour } from "./ColorLabelPicker";
+
+function thumbOrientationStyle(orientation: number): string | undefined {
+  const { rotation, mirrorX, mirrorY } = orientationFromExif(orientation);
+  if (rotation === 0 && mirrorX === 1 && mirrorY === 1) return undefined;
+  const parts: string[] = [];
+  if (rotation !== 0) parts.push(`rotate(${rotation}deg)`);
+  if (mirrorX !== 1 || mirrorY !== 1) parts.push(`scale(${mirrorX}, ${mirrorY})`);
+  return parts.join(" ");
+}
 
 interface FilmstripProps {
   photos: PhotoEntry[];
@@ -119,7 +129,13 @@ export function Filmstrip({ photos, index, onSelect, onThumbsReady }: FilmstripP
                 onClick={() => onSelect(itemIndex)}
               >
                 {thumb ? (
-                  <img className="filmstrip__thumb" src={thumb.url} alt={photo.name} draggable={false} />
+                  <img
+                    className="filmstrip__thumb"
+                    src={thumb.url}
+                    alt={photo.name}
+                    draggable={false}
+                    style={{ transform: thumbOrientationStyle(thumb.orientation) }}
+                  />
                 ) : (
                   <span className="filmstrip__placeholder" />
                 )}

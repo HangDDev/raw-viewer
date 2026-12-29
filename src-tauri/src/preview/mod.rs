@@ -37,6 +37,10 @@ const FAST_MAX_LONG_EDGE: u32 = 2400;
 const FALLBACK_MIN_AREA: u64 = 640 * 480;
 /// Upper bound for the fallback scan so a huge file cannot stall the UI.
 const FALLBACK_SCAN_LIMIT: usize = 64 * 1024 * 1024;
+/// Maximum raw/image file size read for preview extraction (256 MiB).
+const MAX_PREVIEW_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum number of valid JPEG candidates collected by the fallback scanner.
+const MAX_FALLBACK_CANDIDATES: usize = 16;
 
 /// JPEG preview bytes plus the metadata that came for free with the same mapping.
 pub struct PreviewPayload {
@@ -51,19 +55,51 @@ pub struct PreviewPayload {
     pub shooting: metadata::Shooting,
 }
 
-/// Reads an embedded JPEG preview of a RAW file, or the file itself for JPEGs.
+/// Reads a file safely into memory with an upper size bound.
 ///
-/// The file is opened and mapped exactly once: the preview bytes and the EXIF
-/// metadata are both derived from that single mapping. `tier` selects between
-/// the lightweight preview used by the fit view and the full resolution one.
-pub fn extract_embedded_preview(path: &Path, tier: Tier) -> Result<PreviewPayload, String> {
+/// Using normal file reads instead of `memmap2` eliminates `unsafe` memory
+/// mapping UB / `SIGBUS` crashes when external apps truncate or modify a file,
+/// and releases the OS file handle immediately so Windows renames (`_Rejected` /
+/// `_Selected`) are never blocked by open mappings.
+fn read_file_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+
     let file =
         std::fs::File::open(path).map_err(|error| format!("failed to open file: {error}"))?;
-    // Safety: the file is only read, never modified while mapped.
-    let mapping = unsafe {
-        memmap2::Mmap::map(&file).map_err(|error| format!("failed to map file: {error}"))?
-    };
-    let data: &[u8] = &mapping;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("failed to inspect file: {error}"))?;
+    if metadata.len() > MAX_PREVIEW_FILE_BYTES {
+        return Err(format!(
+            "file exceeds maximum preview size ({} MB)",
+            MAX_PREVIEW_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+
+    let capacity = usize::try_from(metadata.len()).unwrap_or(0);
+    let mut data = Vec::with_capacity(capacity);
+    file.take(MAX_PREVIEW_FILE_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| format!("failed to read file: {error}"))?;
+
+    if data.len() as u64 > MAX_PREVIEW_FILE_BYTES {
+        return Err(format!(
+            "file exceeds maximum preview size ({} MB)",
+            MAX_PREVIEW_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+
+    Ok(data)
+}
+
+/// Reads an embedded JPEG preview of a RAW file, or the file itself for JPEGs.
+///
+/// The file is opened and read once into a bounded buffer: the preview bytes
+/// and EXIF metadata are both derived from that buffer, and the file handle is
+/// closed before any downscaling begins.
+pub fn extract_embedded_preview(path: &Path, tier: Tier) -> Result<PreviewPayload, String> {
+    let buffer = read_file_bounded(path)?;
+    let data: &[u8] = &buffer;
 
     if data.len() < 4 {
         return Err("file is too small to contain an image".to_string());
@@ -101,7 +137,14 @@ pub fn extract_embedded_preview(path: &Path, tier: Tier) -> Result<PreviewPayloa
         let (bytes, _, _) = resize::downscale(selected.bytes, THUMB_LONG_EDGE)?;
         (bytes, true)
     } else {
-        (selected.bytes.to_vec(), false)
+        let mut bytes = selected.bytes.to_vec();
+        if exif.orientation != 1 {
+            // The frontend applies EXIF orientation via CSS; neutralise any
+            // Orientation tag inside the JPEG itself so the WebView does not
+            // rotate the image a second time.
+            jpeg::neutralize_exif_orientation(&mut bytes);
+        }
+        (bytes, false)
     };
 
     Ok(PreviewPayload {
@@ -202,29 +245,43 @@ fn pick_fast<'c, 'a>(candidates: &'c [Candidate<'a>]) -> Option<&'c Candidate<'a
     best.or_else(|| candidates.first())
 }
 
-/// Last resort: collects JPEG streams found by scanning the raw file.
+/// Last resort: collects JPEG streams found by scanning the raw file in O(N).
 fn fallback_candidates(data: &[u8]) -> Vec<Candidate<'_>> {
     let limit = data.len().min(FALLBACK_SCAN_LIMIT);
+    if limit < 4 {
+        return Vec::new();
+    }
+
+    // Locate the final EOI marker once so scanning never degenerates into O(N^2)
+    // on files full of `FF D8 FF` sequences.
+    let mut last_eoi = None;
+    let mut cursor = limit;
+    while cursor > 3 {
+        cursor -= 1;
+        if data[cursor] == 0xD9 && data[cursor - 1] == 0xFF {
+            last_eoi = Some(cursor + 1);
+            break;
+        }
+    }
+    let Some(last_eoi) = last_eoi else {
+        return Vec::new();
+    };
+
     let mut found: Vec<Candidate<'_>> = Vec::new();
     let mut index = 0usize;
 
-    while index + 2 < limit {
-        if data[index] == 0xFF
-            && data[index + 1] == 0xD8
-            && data[index + 2] == 0xFF
-            && let Some(stream) = jpeg::find_stream(&data[index..limit], limit - index)
-            && let Some((width, height)) = jpeg::dimensions(stream)
-        {
-            let area = u64::from(width) * u64::from(height);
-            let is_new = !found
-                .iter()
-                .any(|existing| existing.bytes.as_ptr() == stream.as_ptr());
-            if area >= FALLBACK_MIN_AREA && is_new {
-                found.push(Candidate {
-                    bytes: stream,
-                    width,
-                    height,
-                });
+    while index + 3 < last_eoi && found.len() < MAX_FALLBACK_CANDIDATES {
+        if data[index] == 0xFF && data[index + 1] == 0xD8 && data[index + 2] == 0xFF {
+            let stream = &data[index..last_eoi];
+            if let Some((width, height)) = jpeg::dimensions(stream) {
+                let area = u64::from(width) * u64::from(height);
+                if area >= FALLBACK_MIN_AREA {
+                    found.push(Candidate {
+                        bytes: stream,
+                        width,
+                        height,
+                    });
+                }
             }
             index += 2;
             continue;
@@ -300,5 +357,19 @@ mod tests {
 
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].width, found[0].height), (800, 600));
+    }
+
+    #[test]
+    fn fallback_candidates_stays_linear_on_repeated_soi_markers() {
+        // 300 KB of repeated FF D8 FF with no EOI would take seconds under O(N^2).
+        let mut crafted = Vec::with_capacity(300_000);
+        for _ in 0..100_000 {
+            crafted.extend_from_slice(&[0xFF, 0xD8, 0xFF]);
+        }
+        assert!(fallback_candidates(&crafted).is_empty());
+
+        // Even with a trailing EOI, invalid headers fail in O(1) each.
+        crafted.extend_from_slice(&[0xFF, 0xD9]);
+        assert!(fallback_candidates(&crafted).is_empty());
     }
 }

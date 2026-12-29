@@ -1,13 +1,13 @@
 {
   "name": "raw-viewer",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test --experimental-strip-types src/filterParser.test.ts src/filterChips.test.ts src/analysisMath.test.ts src/rawSensorMath.test.ts src/editorChoice.test.ts src/shortcutGroups.test.ts src/virtualWindow.test.ts src/api.test.ts src/viewToggleState.test.ts src/zoomSync.test.ts scripts/releaseNotes.test.mjs",
+    "test": "node --test --experimental-strip-types src/filterParser.test.ts src/filterChips.test.ts src/analysisMath.test.ts src/rawSensorMath.test.ts src/editorChoice.test.ts src/shortcutGroups.test.ts src/virtualWindow.test.ts src/api.test.ts src/viewToggleState.test.ts src/zoomSync.test.ts src/imageCache.test.ts scripts/releaseNotes.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

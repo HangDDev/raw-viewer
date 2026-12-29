@@ -1,4 +1,4 @@
-import type { ThumbPayload } from "./types";
+import type { ThumbPayload } from "./types.ts";
 
 /**
  * Two level frontend cache for the fast previews.
@@ -7,7 +7,7 @@ import type { ThumbPayload } from "./types";
  * decoded bitmaps are much larger (~7 MB at 1600 px), therefore only a handful
  * are decoded ahead and the rest are decoded on arrival in a few milliseconds.
  */
-const THUMB_LIMIT = 150;
+export const THUMB_LIMIT = 150;
 const DECODED_THUMB_LIMIT = 12;
 const DECODED_FULL_LIMIT = 2;
 
@@ -22,8 +22,34 @@ export interface ThumbRecord {
 }
 
 const thumbs = new Map<string, ThumbRecord>();
+const pinnedCounts = new Map<string, number>();
 const decodedThumbs = new Map<string, HTMLImageElement>();
 const decodedFull = new Map<string, HTMLImageElement>();
+
+function revokeBlobUrl(url: string): void {
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function evictThumbKey(path: string): void {
+  const existing = thumbs.get(path);
+  if (!existing) return;
+
+  thumbs.delete(path);
+  forgetDecoded(path);
+  revokeBlobUrl(existing.url);
+}
+
+function evictOverflow(): void {
+  if (thumbs.size <= THUMB_LIMIT) return;
+
+  for (const key of thumbs.keys()) {
+    if (thumbs.size <= THUMB_LIMIT) break;
+    if ((pinnedCounts.get(key) ?? 0) > 0) continue;
+    evictThumbKey(key);
+  }
+}
 
 export function getThumb(path: string): ThumbRecord | undefined {
   return thumbs.get(path);
@@ -36,6 +62,22 @@ export function touchThumb(path: string): void {
 
   thumbs.delete(path);
   thumbs.set(path, thumb);
+}
+
+/** Pins a thumbnail while a viewer displays it so eviction never revokes it. */
+export function pinThumb(path: string): void {
+  pinnedCounts.set(path, (pinnedCounts.get(path) ?? 0) + 1);
+}
+
+/** Releases one viewer pin and evicts any deferred overflow. */
+export function unpinThumb(path: string): void {
+  const next = (pinnedCounts.get(path) ?? 0) - 1;
+  if (next <= 0) {
+    pinnedCounts.delete(path);
+    evictOverflow();
+  } else {
+    pinnedCounts.set(path, next);
+  }
 }
 
 export function hasThumb(path: string): boolean {
@@ -56,15 +98,36 @@ export function putThumb(payload: ThumbPayload): boolean {
     generated: payload.generated,
   });
 
-  while (thumbs.size > THUMB_LIMIT) {
-    const oldest = thumbs.keys().next();
-    if (oldest.done) break;
-
-    thumbs.delete(oldest.value);
-    forgetDecoded(oldest.value);
-  }
-
+  evictOverflow();
   return true;
+}
+
+/** Drops cached previews for a path whose file moved or changed on disk. */
+export function invalidateThumb(path: string, fullUrl?: string): void {
+  if ((pinnedCounts.get(path) ?? 0) === 0) {
+    evictThumbKey(path);
+  } else {
+    forgetDecoded(path);
+  }
+  if (fullUrl) {
+    const full = decodedFull.get(fullUrl);
+    if (full) {
+      full.src = "";
+      decodedFull.delete(fullUrl);
+    }
+  }
+}
+
+/** Clears unpinned Blob URLs and decoded bitmaps (e.g. when switching folders). */
+export function clearImageCache(): void {
+  for (const key of [...thumbs.keys()]) {
+    if ((pinnedCounts.get(key) ?? 0) > 0) continue;
+    evictThumbKey(key);
+  }
+  for (const [key, image] of decodedFull) {
+    image.src = "";
+    decodedFull.delete(key);
+  }
 }
 
 function forgetDecoded(path: string): void {

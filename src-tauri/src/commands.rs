@@ -1,10 +1,11 @@
 //! Tauri commands exposed to the frontend.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::cache::{AppState, CacheStats, ImageInfo};
 use crate::editors::{self, PhotoEditor};
@@ -12,6 +13,9 @@ use crate::raw_analysis::{self, RawAnalysisCache, RawSensorAnalysis};
 use crate::scanner::{self, PhotoEntry};
 use crate::thumb_cache::ThumbEntry;
 use crate::thumbs::{self, FrameItem};
+
+/// Maximum number of thumbnails allowed in one `fetch_thumbs` IPC batch.
+const MAX_THUMB_BATCH: usize = 128;
 
 /// XMP rating and colour label of one photo.
 #[derive(Debug, Clone, Serialize)]
@@ -27,6 +31,7 @@ pub struct PhotoMeta {
 pub struct RejectResult {
     pub rejected_path: String,
     pub name: String,
+    pub depth: usize,
 }
 
 /// Cache occupancy of both tiers (diagnostics).
@@ -37,10 +42,67 @@ pub struct CacheReport {
     pub thumbs: CacheStats,
 }
 
-/// Lists the supported image files of a folder, sorted by file name.
+/// Opens a native folder picker and authorizes the chosen folder in backend
+/// state before returning its path to the WebView.
 #[tauri::command]
-pub async fn scan_folder(path: String) -> Result<Vec<PhotoEntry>, String> {
-    scanner::scan_folder(&path)
+pub async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("選擇照片資料夾")
+            .blocking_pick_folder();
+        let Some(file_path) = picked else {
+            return Ok(None);
+        };
+        let path = file_path
+            .into_path()
+            .map_err(|error| format!("無法解析資料夾路徑：{error}"))?;
+        let state = app.state::<AppState>();
+        let (canonical, changed) = state.scope.set_active_folder(&path)?;
+        if changed {
+            state.rejects.clear();
+            state.invalidate_all_memory();
+        }
+        Ok(Some(canonical.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("folder dialog task failed: {error}"))?
+}
+
+/// Opens a native file picker for a custom photo editor and persists the
+/// selected executable in the backend's trusted editor allowlist.
+#[tauri::command]
+pub async fn pick_custom_editor(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let builder = app.dialog().file().set_title("選擇修圖程式");
+        #[cfg(windows)]
+        let builder = builder.add_filter("可執行檔", &["exe"]);
+
+        let Some(file_path) = builder.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = file_path
+            .into_path()
+            .map_err(|error| format!("無法解析程式路徑：{error}"))?;
+        let state = app.state::<AppState>();
+        let canonical = state.scope.register_custom_editor(&path)?;
+        Ok(Some(canonical.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| format!("editor dialog task failed: {error}"))?
+}
+
+/// Lists the supported image files of the currently authorized folder.
+#[tauri::command]
+pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<PhotoEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let folder = state.scope.authorize_folder(Path::new(&path))?;
+        scanner::scan_folder(&folder.to_string_lossy())
+    })
+    .await
+    .map_err(|error| format!("scan task failed: {error}"))?
 }
 
 /// Returns the sensor dimensions, orientation and fast preview size of an image.
@@ -52,7 +114,8 @@ pub async fn scan_folder(path: String) -> Result<Vec<PhotoEntry>, String> {
 pub async fn get_image_info(app: AppHandle, path: String) -> Result<ImageInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let thumb = state.thumbs.load(std::path::Path::new(&path))?;
+        let file = state.scope.authorize_photo(Path::new(&path))?;
+        let thumb = state.thumbs.load(&file)?;
         let (width, height) = thumb.full_size.unwrap_or((thumb.width, thumb.height));
 
         Ok(ImageInfo {
@@ -81,10 +144,14 @@ pub async fn fetch_thumbs(
 ) -> Result<tauri::ipc::Response, String> {
     let buffer = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let mut loaded: Vec<(String, Arc<ThumbEntry>)> = Vec::with_capacity(paths.len());
+        let bounded = paths.into_iter().take(MAX_THUMB_BATCH);
+        let mut loaded: Vec<(String, Arc<ThumbEntry>)> = Vec::new();
 
-        for path in paths {
-            if let Ok(entry) = state.thumbs.load(std::path::Path::new(&path)) {
+        for path in bounded {
+            let Ok(file) = state.scope.authorize_photo(Path::new(&path)) else {
+                continue;
+            };
+            if let Ok(entry) = state.thumbs.load(&file) {
                 loaded.push((path, entry));
             }
         }
@@ -108,7 +175,11 @@ pub async fn fetch_thumbs(
 /// Registers the sliding window (`[-5, +15]`, nearest first) with the scheduler.
 #[tauri::command]
 pub async fn prefetch(paths: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
-    let paths = paths.into_iter().map(PathBuf::from).collect();
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .take(MAX_THUMB_BATCH)
+        .filter_map(|path| state.scope.authorize_photo(Path::new(&path)).ok())
+        .collect();
     state.scheduler.submit(paths);
     Ok(())
 }
@@ -116,7 +187,10 @@ pub async fn prefetch(paths: Vec<String>, state: State<'_, AppState>) -> Result<
 /// Queues a whole folder for background warm-up (lowest priority).
 #[tauri::command]
 pub async fn warm_folder(paths: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
-    let paths = paths.into_iter().map(PathBuf::from).collect();
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .filter_map(|path| state.scope.authorize_photo(Path::new(&path)).ok())
+        .collect();
     state.scheduler.warm(paths);
     Ok(())
 }
@@ -135,7 +209,8 @@ pub async fn cache_stats(state: State<'_, AppState>) -> Result<CacheReport, Stri
 pub async fn set_rating(app: AppHandle, path: String, rating: i32) -> Result<PhotoMeta, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let meta = state.xmp.set_rating(std::path::Path::new(&path), rating)?;
+        let file = state.scope.authorize_photo(Path::new(&path))?;
+        let meta = state.xmp.set_rating(&file, rating)?;
         Ok(PhotoMeta {
             rating: meta.rating,
             label: meta.label,
@@ -154,9 +229,8 @@ pub async fn set_label(
 ) -> Result<PhotoMeta, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let meta = state
-            .xmp
-            .set_label(std::path::Path::new(&path), label.as_deref())?;
+        let file = state.scope.authorize_photo(Path::new(&path))?;
+        let meta = state.xmp.set_label(&file, label.as_deref())?;
         Ok(PhotoMeta {
             rating: meta.rating,
             label: meta.label,
@@ -171,7 +245,9 @@ pub async fn set_label(
 pub async fn reject_photo(app: AppHandle, path: String) -> Result<RejectResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let outcome = state.rejects.reject(std::path::Path::new(&path))?;
+        let file = state.scope.authorize_photo(Path::new(&path))?;
+        let outcome = state.rejects.reject(&file)?;
+        state.invalidate_path(&file);
 
         let name = outcome
             .rejected
@@ -182,6 +258,7 @@ pub async fn reject_photo(app: AppHandle, path: String) -> Result<RejectResult, 
         Ok(RejectResult {
             rejected_path: outcome.rejected.to_string_lossy().into_owned(),
             name,
+            depth: outcome.depth,
         })
     })
     .await
@@ -193,10 +270,11 @@ pub async fn reject_photo(app: AppHandle, path: String) -> Result<RejectResult, 
 pub async fn undo_reject(app: AppHandle) -> Result<Option<PhotoEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        Ok(state
-            .rejects
-            .undo()?
-            .and_then(|path| scanner::photo_entry(&path)))
+        let restored = state.rejects.undo()?;
+        if let Some(ref path) = restored {
+            state.invalidate_path(path);
+        }
+        Ok(restored.and_then(|path| scanner::photo_entry(&path)))
     })
     .await
     .map_err(|error| format!("undo task failed: {error}"))?
@@ -220,8 +298,9 @@ pub async fn analyze_raw_sensor(
 ) -> Result<RawSensorAnalysis, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let file = PathBuf::from(&path);
-        let key = RawAnalysisCache::key(&file).unwrap_or_else(|| path.clone());
+        let file = state.scope.authorize_photo(Path::new(&path))?;
+        let key = RawAnalysisCache::key(&file)
+            .unwrap_or_else(|| file.to_string_lossy().into_owned());
 
         if let Some(cached) = state.raw.get(&key) {
             return Ok((*cached).clone());
@@ -241,19 +320,22 @@ pub async fn analyze_raw_sensor(
     .map_err(|error| format!("raw analysis task failed: {error}"))?
 }
 
-/// Lists the photo editors installed on this machine.
-///
-/// Windows reads the `App Paths` registry keys plus the usual install folders;
-/// every other platform reports an empty list and the UI offers the system
-/// default program instead.
+/// Lists the photo editors installed on this machine and registers them as
+/// approved launch targets in backend state.
 #[tauri::command]
-pub async fn detect_photo_editors() -> Result<Vec<PhotoEditor>, String> {
-    tauri::async_runtime::spawn_blocking(editors::detect)
-        .await
-        .map_err(|error| format!("editor detection task failed: {error}"))
+pub async fn detect_photo_editors(app: AppHandle) -> Result<Vec<PhotoEditor>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = editors::detect();
+        let state = app.state::<AppState>();
+        state.scope.register_detected_editors(&found);
+        found
+    })
+    .await
+    .map_err(|error| format!("editor detection task failed: {error}"))
 }
 
-/// Hands photos to a photo editor, or to the system default program.
+/// Hands authorized photos to an approved photo editor, or to the system
+/// default program.
 ///
 /// Returns how many files were handed over. The editor is spawned and never
 /// awaited, so a slow editor cannot stall the viewer. Lightroom Classic imports
@@ -268,25 +350,29 @@ pub async fn open_in_editor(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_opener::OpenerExt;
 
-        let files: Vec<PathBuf> = editors::normalize_paths(&paths)
-            .into_iter()
-            .filter(|path| path.is_file())
-            .collect();
+        let state = app.state::<AppState>();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for candidate in editors::normalize_paths(&paths) {
+            let authorized = state.scope.authorize_photo(&candidate)?;
+            if !files.contains(&authorized) {
+                files.push(authorized);
+            }
+        }
 
         if files.is_empty() {
             return Err("沒有可送出的照片".to_string());
         }
 
         if let Some(editor) = editor_path {
-            let editor = PathBuf::from(editor);
-            if !editor.is_file() {
-                return Err(format!("找不到修圖程式：{}", editor.display()));
-            }
+            let editor = state.scope.authorize_editor(Path::new(&editor))?;
 
             if stage.unwrap_or(false) || editors::is_lightroom(&editor) {
                 // Lightroom only offers the folder it is handed, so stage this
                 // batch (photos plus sidecars) and open the first staged photo.
                 let staged = editors::stage_selected(&files)?;
+                for moved in &files {
+                    state.invalidate_path(moved);
+                }
                 let Some(first) = staged.first() else {
                     return Err("沒有可送出的照片".to_string());
                 };
@@ -297,8 +383,8 @@ pub async fn open_in_editor(
             return editors::launch(&editor, &files);
         }
 
-        // System default: the file association decides. Files are opened one by
-        // one so a single failure cannot abort the whole batch.
+        // System default: the file association decides. Every path above was
+        // already verified as an authorized, supported image file.
         let mut opened = 0usize;
         let mut first_error: Option<String> = None;
 
@@ -328,9 +414,11 @@ pub async fn open_in_editor(
 
 /// How many photos are waiting in `<folder>/_Selected`.
 #[tauri::command]
-pub async fn selected_count(folder: String) -> Result<usize, String> {
+pub async fn selected_count(app: AppHandle, folder: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        Ok::<usize, String>(editors::count_selected(std::path::Path::new(&folder)))
+        let state = app.state::<AppState>();
+        let authorized = state.scope.authorize_folder(Path::new(&folder))?;
+        Ok::<usize, String>(editors::count_selected(&authorized))
     })
     .await
     .map_err(|error| format!("selected count task failed: {error}"))?
@@ -338,9 +426,15 @@ pub async fn selected_count(folder: String) -> Result<usize, String> {
 
 /// Moves the staged photos back into the folder they came from.
 #[tauri::command]
-pub async fn restore_selected(folder: String) -> Result<usize, String> {
+pub async fn restore_selected(app: AppHandle, folder: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        editors::restore_selected(std::path::Path::new(&folder))
+        let state = app.state::<AppState>();
+        let authorized = state.scope.authorize_folder(Path::new(&folder))?;
+        let count = editors::restore_selected(&authorized)?;
+        if count > 0 {
+            state.invalidate_all_memory();
+        }
+        Ok(count)
     })
     .await
     .map_err(|error| format!("restore task failed: {error}"))?

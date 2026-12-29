@@ -32,10 +32,16 @@ pub struct FrameItem<'a> {
 /// Packs the thumbnails into a single binary frame.
 pub fn encode(items: &[FrameItem<'_>]) -> Vec<u8> {
     let mut metas = Vec::with_capacity(items.len());
+    let mut included: Vec<&FrameItem<'_>> = Vec::with_capacity(items.len());
     let mut payload_len = 0u32;
 
     for item in items {
-        let length = item.entry.jpeg.len() as u32;
+        let Ok(length) = u32::try_from(item.entry.jpeg.len()) else {
+            continue;
+        };
+        let Some(next_len) = payload_len.checked_add(length) else {
+            break;
+        };
         let (full_width, full_height) = item.entry.full_size.unwrap_or((0, 0));
 
         metas.push(ThumbMeta {
@@ -49,15 +55,17 @@ pub fn encode(items: &[FrameItem<'_>]) -> Vec<u8> {
             length,
             generated: item.entry.generated,
         });
-        payload_len += length;
+        included.push(item);
+        payload_len = next_len;
     }
 
     let json = serde_json::to_vec(&metas).unwrap_or_default();
+    let json_len = u32::try_from(json.len()).unwrap_or(0);
     let mut out = Vec::with_capacity(4 + json.len() + payload_len as usize);
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json_len.to_le_bytes());
     out.extend_from_slice(&json);
 
-    for item in items {
+    for item in included {
         out.extend_from_slice(&item.entry.jpeg);
     }
 

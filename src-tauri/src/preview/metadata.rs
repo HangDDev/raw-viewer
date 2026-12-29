@@ -167,11 +167,12 @@ fn rational(exif: &exif::Exif, tag: exif::Tag, number: u16) -> Option<(u32, u32)
         .and_then(first_ratio)
 }
 
-/// `RATIONAL` tag as a positive float (aperture, focal length).
+/// `RATIONAL` tag as a positive finite float (aperture, focal length).
 fn ratio(exif: &exif::Exif, tag: exif::Tag, number: u16) -> Option<f32> {
     rational(exif, tag, number)
+        .filter(|(numerator, denominator)| *numerator > 0 && *denominator > 0)
         .map(|(numerator, denominator)| numerator as f32 / denominator as f32)
-        .filter(|value| *value > 0.0)
+        .filter(|value| value.is_finite() && *value > 0.0)
 }
 
 #[cfg(test)]
@@ -322,5 +323,31 @@ mod tests {
     #[test]
     fn rejects_unparsable_input() {
         assert!(Metadata::from_container(b"FUJIFILMCCD-RAW whatever").is_none());
+    }
+
+    #[test]
+    fn zero_denominator_rationals_return_none_instead_of_infinity() {
+        let extra_offset = 8 + 2 + 2 * 12 + 4;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"II");
+        bytes.extend_from_slice(&42u16.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&entry(F_NUMBER, 5, 1, (extra_offset as u32).to_le_bytes()));
+        bytes.extend_from_slice(&entry(
+            FOCAL_LENGTH,
+            5,
+            1,
+            ((extra_offset + 8) as u32).to_le_bytes(),
+        ));
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&28u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // denominator 0
+        bytes.extend_from_slice(&50u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // denominator 0
+
+        let metadata = Metadata::from_container(&bytes).expect("valid tiff");
+        assert_eq!(metadata.shooting.f_number, None);
+        assert_eq!(metadata.shooting.focal_length, None);
     }
 }

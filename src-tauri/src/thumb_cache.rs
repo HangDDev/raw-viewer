@@ -11,7 +11,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use lru::LruCache;
 
@@ -26,8 +28,17 @@ pub const THUMB_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Byte budget of the on-disk cache.
 pub const DISK_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 
-const DISK_MAGIC: &[u8; 5] = b"RVTH2";
-const HEADER_LEN: usize = 5 + 5 * 4 + 1 + 4 + 4 + 2 + 4 + 2;
+/// Format version 3: `focal_length` widened to `u32` (hundredths of mm) so
+/// super-telephoto lenses (> 655.35 mm) are never truncated.
+const DISK_MAGIC: &[u8; 5] = b"RVTH3";
+const HEADER_LEN: usize = 5 + 5 * 4 + 1 + 4 + 4 + 2 + 4 + 4;
+/// Trigger a background disk prune after this many disk writes.
+const PRUNE_EVERY_WRITES: u64 = 128;
+/// Touch cached file mtime on hit only when older than this to keep LRU fresh
+/// without thrashing disk metadata.
+const LRU_TOUCH_AGE: Duration = Duration::from_secs(60);
+
+static TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub struct ThumbEntry {
     pub jpeg: Arc<Vec<u8>>,
@@ -73,6 +84,7 @@ pub struct ThumbCache {
     ready: Condvar,
     /// Serialises the expensive decode+resize pipeline.
     render: Mutex<()>,
+    writes_since_prune: AtomicU64,
 }
 
 impl ThumbCache {
@@ -87,6 +99,7 @@ impl ThumbCache {
             }),
             ready: Condvar::new(),
             render: Mutex::new(()),
+            writes_since_prune: AtomicU64::new(0),
         }
     }
 
@@ -107,6 +120,21 @@ impl ThumbCache {
     pub fn get(&self, path: &Path) -> Option<Arc<ThumbEntry>> {
         let mut inner = self.lock();
         inner.entries.get(path).cloned()
+    }
+
+    /// Drops an in-memory entry when the file moved or was replaced on disk.
+    pub fn invalidate(&self, path: &Path) {
+        let mut inner = self.lock();
+        if let Some(evicted) = inner.entries.pop(path) {
+            inner.bytes = inner.bytes.saturating_sub(evicted.byte_len());
+        }
+    }
+
+    /// Clears all in-memory entries (e.g. when restoring a batch into a folder).
+    pub fn clear_memory(&self) {
+        let mut inner = self.lock();
+        inner.entries.clear();
+        inner.bytes = 0;
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -198,8 +226,10 @@ impl ThumbCache {
 
     fn read_disk(&self, path: &Path) -> Option<ThumbEntry> {
         let slot = self.disk_slot(path)?;
-        let data = std::fs::read(slot).ok()?;
-        decode_entry(&data)
+        let data = std::fs::read(&slot).ok()?;
+        let entry = decode_entry(&data)?;
+        touch_for_lru(&slot);
+        Some(entry)
     }
 
     fn write_disk(&self, path: &Path, entry: &ThumbEntry) {
@@ -208,10 +238,24 @@ impl ThumbCache {
         };
 
         let buffer = encode_entry(entry);
-        let temporary = slot.with_extension("rvth.tmp");
+        let seq = TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = slot.with_extension(format!("rvth.{}.{seq}.tmp", std::process::id()));
         if std::fs::write(&temporary, &buffer).is_ok() {
-            // Atomic replace; a leftover temp file is harmless if this fails.
-            let _ = std::fs::rename(&temporary, &slot);
+            if std::fs::rename(&temporary, &slot).is_err() {
+                let _ = std::fs::remove_file(&temporary);
+            } else if self
+                .writes_since_prune
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1)
+                % PRUNE_EVERY_WRITES
+                == 0
+            {
+                if let Some(dir) = self.lock().dir.clone() {
+                    std::thread::spawn(move || prune_directory(&dir, DISK_CACHE_BYTES));
+                }
+            }
+        } else {
+            let _ = std::fs::remove_file(&temporary);
         }
     }
 
@@ -220,41 +264,7 @@ impl ThumbCache {
         let Some(dir) = self.lock().dir.clone() else {
             return;
         };
-        let Ok(read_dir) = std::fs::read_dir(&dir) else {
-            return;
-        };
-
-        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
-        let mut total = 0u64;
-
-        for item in read_dir.flatten() {
-            let Ok(metadata) = item.metadata() else {
-                continue;
-            };
-            if !metadata.is_file() {
-                continue;
-            }
-            total += metadata.len();
-            files.push((
-                metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
-                metadata.len(),
-                item.path(),
-            ));
-        }
-
-        if total <= budget {
-            return;
-        }
-
-        files.sort_by_key(|(modified, _, _)| *modified);
-        for (_, len, path) in files {
-            if total <= budget {
-                break;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(len);
-            }
-        }
+        prune_directory(&dir, budget);
     }
 
     #[cfg(test)]
@@ -299,19 +309,78 @@ fn insert_entry(inner: &mut Inner, path: PathBuf, entry: Arc<ThumbEntry>) {
     }
 }
 
+fn touch_for_lru(path: &Path) {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    let now = SystemTime::now();
+    let stale = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| now.duration_since(modified).ok())
+        .is_none_or(|age| age >= LRU_TOUCH_AGE);
+    if !stale {
+        return;
+    }
+
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(now);
+    }
+}
+
+fn prune_directory(dir: &Path, budget: u64) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total = 0u64;
+
+    for item in read_dir.flatten() {
+        let Ok(metadata) = item.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        total += metadata.len();
+        files.push((
+            metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
+            metadata.len(),
+            item.path(),
+        ));
+    }
+
+    if total <= budget {
+        return;
+    }
+
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, len, path) in files {
+        if total <= budget {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
 fn encode_entry(entry: &ThumbEntry) -> Vec<u8> {
     let (full_width, full_height) = entry.full_size.unwrap_or((0, 0));
     let (exposure_numerator, exposure_denominator) = entry.shooting.exposure.unwrap_or((0, 0));
     let f_number = entry
         .shooting
         .f_number
-        .map(|value| (value * 100.0).round() as u16)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| (value * 100.0).round().clamp(0.0, f32::from(u16::MAX)) as u16)
         .unwrap_or(0);
     let iso = entry.shooting.iso.unwrap_or(0);
     let focal_length = entry
         .shooting
         .focal_length
-        .map(|value| (value * 100.0).round() as u16)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| (value * 100.0).round().clamp(0.0, u32::MAX as f32) as u32)
         .unwrap_or(0);
 
     let mut out = Vec::with_capacity(HEADER_LEN + entry.jpeg.len());
@@ -350,7 +419,7 @@ fn decode_entry(data: &[u8]) -> Option<ThumbEntry> {
     let exposure_denominator = read_u32(30);
     let f_number = read_u16(34);
     let iso = read_u32(36);
-    let focal_length = read_u16(40);
+    let focal_length = read_u32(40);
 
     let jpeg_bytes = &data[HEADER_LEN..];
     if jpeg_bytes.len() < 4 || jpeg_bytes[0] != 0xFF || jpeg_bytes[1] != 0xD8 {
@@ -381,7 +450,7 @@ fn decode_entry(data: &[u8]) -> Option<ThumbEntry> {
             },
             iso: if iso > 0 { Some(iso) } else { None },
             focal_length: if focal_length > 0 {
-                Some(f32::from(focal_length) / 100.0)
+                Some(focal_length as f32 / 100.0)
             } else {
                 None
             },
@@ -445,5 +514,26 @@ mod tests {
 
         assert_eq!(cache.stats().count, 2);
         assert!(cache.get(Path::new("a.arw")).is_some());
+    }
+
+    #[test]
+    fn preserves_super_telephoto_focal_lengths_over_655mm() {
+        let telephoto = ThumbEntry {
+            jpeg: Arc::new(jpeg::sample_jpeg(1600, 1067)),
+            width: 1600,
+            height: 1067,
+            orientation: 1,
+            full_size: Some((6000, 4000)),
+            generated: false,
+            shooting: Shooting {
+                exposure: Some((1, 2000)),
+                f_number: Some(5.6),
+                iso: Some(1600),
+                focal_length: Some(800.0),
+            },
+        };
+
+        let decoded = decode_entry(&encode_entry(&telephoto)).expect("entry should decode");
+        assert!((decoded.shooting.focal_length.expect("focal") - 800.0).abs() < 0.01);
     }
 }
