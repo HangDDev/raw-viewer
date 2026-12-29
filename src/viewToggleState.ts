@@ -18,7 +18,7 @@ export interface ToggleState {
 }
 
 export const DEFAULT_TOGGLES: ToggleState = {
-  inspector: true,
+  inspector: false,
   clipping: false,
   filmstrip: true,
   peaking: false,

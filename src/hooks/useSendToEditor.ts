@@ -68,6 +68,8 @@ export interface SendToEditor {
 interface Options {
   /** Every kept photo of the folder; rejected ones already left the list. */
   photos: PhotoEntry[];
+  /** Photos matching the active filter. */
+  visible: PhotoEntry[];
   folder: string | null;
   notify: Notice;
   /** Awaited before sending, so every star and label is on disk first. */
@@ -83,7 +85,7 @@ interface Options {
  * remembered. Lightroom Classic imports a folder instead of a file list, so its
  * batch is staged into `<folder>/_Selected` first and can be restored later.
  */
-export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged }: Options): SendToEditor {
+export function useSendToEditor({ photos, visible, folder, notify, flushMarks, onChanged }: Options): SendToEditor {
   const [editors, setEditors] = useState<PhotoEditor[]>([]);
   const [choice, setChoice] = useState<EditorChoice | null>(null);
   const [scope, setScopeState] = useState<SendScope>(() => parseStoredScope(readRaw(SCOPE_KEY)));
@@ -149,9 +151,15 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
     async (currentPath: string | null, currentName: string | null) => {
       if (busyRef.current) return;
 
-      const paths = pickSendPaths(photos, currentPath, scope);
+      const paths = pickSendPaths(photos, currentPath, scope, visible);
       if (paths.length === 0) {
-        notify(scope === "all" ? "目前沒有可送出的照片" : "尚未選擇照片");
+        notify(
+          scope === "filtered"
+            ? "目前篩選沒有可送出的照片"
+            : scope === "all"
+              ? "目前沒有可送出的照片"
+              : "尚未選擇照片",
+        );
         return;
       }
 
@@ -172,6 +180,8 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
 
         notify(
           sendToast({ scope, count, editor: effective.name, firstName: currentName, staged: stage }),
+          "info",
+          stage ? 5200 : undefined,
         );
 
         if (stage) {
@@ -194,6 +204,7 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
       photos,
       refreshStaged,
       scope,
+      visible,
     ],
   );
 
@@ -205,7 +216,7 @@ export function useSendToEditor({ photos, folder, notify, flushMarks, onChanged 
 
     try {
       const count = await restoreSelectedPhotos(folder);
-      notify(count > 0 ? restoreToast(count) : "沒有需要還原的照片");
+      notify(count > 0 ? restoreToast(count) : "沒有需要還原的照片", "info", count > 0 ? 4200 : undefined);
       refreshStaged();
       if (count > 0) {
         clearImageCache();

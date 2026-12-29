@@ -7,8 +7,6 @@
 //! thumbnails at the same time.
 
 use std::collections::HashSet;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -205,23 +203,20 @@ impl ThumbCache {
         Ok(entry)
     }
 
-    /// Cache file for `path`, keyed by path + size + mtime so edits invalidate.
+    /// Cache file for `path`, keyed by a stable 128-bit hash of path + size +
+    /// mtime so edits invalidate and Rust toolchain upgrades never bust the cache.
     fn disk_slot(&self, path: &Path) -> Option<PathBuf> {
         let dir = self.lock().dir.clone()?;
         let metadata = std::fs::metadata(path).ok()?;
-
-        let mut hasher = DefaultHasher::new();
-        path.hash(&mut hasher);
-        metadata.len().hash(&mut hasher);
-        metadata
+        let modified_nanos = metadata
             .modified()
             .ok()?
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
-            .as_nanos()
-            .hash(&mut hasher);
+            .as_nanos();
 
-        Some(dir.join(format!("{:016x}.rvth", hasher.finish())))
+        let digest = stable_slot_hash(path, metadata.len(), modified_nanos);
+        Some(dir.join(format!("{digest:032x}.rvth")))
     }
 
     fn read_disk(&self, path: &Path) -> Option<ThumbEntry> {
@@ -307,6 +302,26 @@ fn insert_entry(inner: &mut Inner, path: PathBuf, entry: Arc<ThumbEntry>) {
             None => break,
         }
     }
+}
+
+/// Deterministic 128-bit FNV-1a digest over path + length + modified timestamp.
+fn stable_slot_hash(path: &Path, byte_len: u64, modified_nanos: u128) -> u128 {
+    const OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+    let mut hash = OFFSET_BASIS;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u128::from(byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+    };
+
+    feed(path.as_os_str().as_encoded_bytes());
+    feed(&[0xFF]);
+    feed(&byte_len.to_le_bytes());
+    feed(&modified_nanos.to_le_bytes());
+    hash
 }
 
 fn touch_for_lru(path: &Path) {
@@ -535,5 +550,17 @@ mod tests {
 
         let decoded = decode_entry(&encode_entry(&telephoto)).expect("entry should decode");
         assert!((decoded.shooting.focal_length.expect("focal") - 800.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn stable_slot_hash_is_deterministic_and_distinguishes_inputs() {
+        let a1 = stable_slot_hash(Path::new(r"C:\shoots\a.arw"), 1024, 1_000_000);
+        let a2 = stable_slot_hash(Path::new(r"C:\shoots\a.arw"), 1024, 1_000_000);
+        let b = stable_slot_hash(Path::new(r"C:\shoots\b.arw"), 1024, 1_000_000);
+        let modified = stable_slot_hash(Path::new(r"C:\shoots\a.arw"), 1024, 1_000_001);
+
+        assert_eq!(a1, a2);
+        assert_ne!(a1, b);
+        assert_ne!(a1, modified);
     }
 }

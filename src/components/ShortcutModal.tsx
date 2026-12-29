@@ -17,12 +17,41 @@ interface ShortcutModalProps {
  * offset by a transformed / contained ancestor, and so it always sits above the
  * toolbar, filmstrip and toasts.
  */
+const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
 export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Put the keyboard where the user expects it as soon as the card appears.
+  // Put the keyboard inside the modal, trap Tab cycling, and restore focus on close.
   useEffect(() => {
-    if (open) closeRef.current?.focus();
+    if (!open) return undefined;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const card = cardRef.current;
+      if (!card) return;
+      const nodes = [...card.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (nodes.length === 0) return;
+
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      previous?.focus();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -31,20 +60,18 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
     <div
       className="shortcut-modal"
       role="presentation"
-      // Inline fallback: the overlay stays a centred full-viewport layer even if
-      // the stylesheet is missing, so it can never push the app out of view.
-      style={{ position: "fixed", inset: 0, zIndex: 9999, display: "grid", placeItems: "center" }}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
         className="shortcut-modal__card"
+        ref={cardRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcut-modal-title"
       >
-        <header className="shortcut-modal__bar">
+        <div className="shortcut-modal__bar">
           <span className="shortcut-modal__title" id="shortcut-modal-title">
             快捷鍵速查
           </span>
@@ -61,7 +88,7 @@ export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
           >
             ×
           </button>
-        </header>
+        </div>
 
         <div className="shortcut-modal__grid">
           {SHORTCUT_GROUPS.map((group) => (

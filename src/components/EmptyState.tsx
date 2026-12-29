@@ -15,7 +15,7 @@ export function EmptyState({ isScanning, error, onOpenFolder }: EmptyStateProps)
       </button>
 
       <p className="empty-state__formats">ARW · CR2 · CR3 · NEF · RAF · DNG · JPG</p>
-      <p className="empty-state__shortcuts">← → 切換照片　Z 切換 100%　滾輪縮放　拖曳平移　雙擊切換</p>
+      <p className="empty-state__shortcuts">← → 切換　1–5 星等　X 隔離　Z 100%　? 全部快捷鍵</p>
 
       {error ? <p className="empty-state__error">{error}</p> : null}
     </div>

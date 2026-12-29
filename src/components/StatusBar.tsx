@@ -16,15 +16,18 @@ interface StatusBarProps {
   onLabel: (label: string | null) => void;
   /** Running app version shown at the far right. */
   appVersion: string;
+  /** Set when a background check discovered a newer version. */
+  availableUpdateVersion?: string | null;
   /** A manual update check is in flight. */
   checkingUpdate: boolean;
   onCheckUpdate: () => void;
+  onOpenUpdate?: () => void;
   /** Opens the keyboard cheat sheet (same as pressing `?`). */
   onShowShortcuts: () => void;
 }
 
 const ZOOM_LABELS: Record<ZoomMode, string> = {
-  fit: "適應螢幕",
+  fit: "適應視窗",
   actual: "100%",
   free: "自訂縮放",
 };
@@ -50,11 +53,22 @@ export function StatusBar({
   onRate,
   onLabel,
   appVersion,
+  availableUpdateVersion = null,
   checkingUpdate,
   onCheckUpdate,
+  onOpenUpdate,
   onShowShortcuts,
 }: StatusBarProps) {
-  const versionButton = (
+  const versionButton = availableUpdateVersion ? (
+    <button
+      type="button"
+      className="status-bar__update"
+      onClick={onOpenUpdate ?? onCheckUpdate}
+      title={`目前 v${appVersion || "—"} · 點擊檢視 v${availableUpdateVersion} 更新內容`}
+    >
+      有新版 v{availableUpdateVersion}
+    </button>
+  ) : (
     <button
       type="button"
       className="status-bar__version"
@@ -94,16 +108,18 @@ export function StatusBar({
       <span className="status-bar__name" title={photo.path}>
         {photo.name}
       </span>
-      <span>
+      <span className="status-bar__count">
         {index + 1} / {total}
       </span>
       <RatingStars rating={photo.rating} onRate={onRate} />
       <ColorLabelPicker label={photo.label} onChange={onLabel} />
-      <span>{info ? `${info.width} × ${info.height}` : "—"}</span>
-      <span className="status-bar__muted">{info ? `預覽 ${info.previewWidth} × ${info.previewHeight}` : ""}</span>
+      <span className="status-bar__dims">{info ? `${info.width} × ${info.height}` : "—"}</span>
+      <span className="status-bar__muted status-bar__preview-size">
+        {info ? `預覽 ${info.previewWidth} × ${info.previewHeight}` : ""}
+      </span>
       <span className={`status-bar__tier status-bar__tier--${tier}`}>{TIER_LABELS[tier]}</span>
       <span className="status-bar__spacer" />
-      <span className="status-bar__muted">{formatSize(photo.size)}</span>
+      <span className="status-bar__muted status-bar__filesize">{formatSize(photo.size)}</span>
       <span className="status-bar__zoom">{zoomPercent}%</span>
       <span className="status-bar__mode">{ZOOM_LABELS[zoomMode]}</span>
       {helpButton}

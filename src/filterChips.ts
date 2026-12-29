@@ -102,16 +102,24 @@ export function nodeToChips(node: FilterNode): ChipSelection | null {
   if ((node.kind === "and" || node.kind === "or") && node.items.length >= 2) {
     const ratings: number[] = [];
     const labels: (string | null)[] = [];
+    let ratingGroups = 0;
+    let labelGroups = 0;
 
     for (const item of node.items) {
       const ratingGroup = ratingValues(item);
       if (ratingGroup) {
+        ratingGroups += 1;
+        // Under AND, multiple rating groups (e.g. `3 and 4 and red`) are
+        // contradictory and cannot be faithfully represented by OR-ed chips.
+        if (node.kind === "and" && ratingGroups > 1) return null;
         ratings.push(...ratingGroup);
         continue;
       }
 
       const labelGroup = labelValues(item);
       if (labelGroup) {
+        labelGroups += 1;
+        if (node.kind === "and" && labelGroups > 1) return null;
         labels.push(...labelGroup);
         continue;
       }

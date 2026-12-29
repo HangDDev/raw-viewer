@@ -5,6 +5,8 @@ import { RatingStars } from "./RatingStars";
 interface ExifCardProps {
   photo: PhotoEntry;
   info: ImageInfo | null;
+  onRate?: (rating: number) => void;
+  onLabel?: (label: string | null) => void;
 }
 
 function fileSize(bytes: number): string {
@@ -13,7 +15,7 @@ function fileSize(bytes: number): string {
 }
 
 /** Shooting parameters of the current photo. */
-export function ExifCard({ photo, info }: ExifCardProps) {
+export function ExifCard({ photo, info, onRate, onLabel }: ExifCardProps) {
   const aperture = info?.fNumber ? `f/${info.fNumber.toFixed(1).replace(/\.0$/, "")}` : "—";
   const shutter = info?.exposureTime ? `${info.exposureTime}s` : "—";
   const focal = info?.focalLength ? `${Math.round(info.focalLength)}mm` : "—";
@@ -44,8 +46,8 @@ export function ExifCard({ photo, info }: ExifCardProps) {
       </div>
 
       <div className="exif__marks">
-        <RatingStars rating={photo.rating} size="sm" />
-        <ColorLabelPicker label={photo.label} size="sm" />
+        <RatingStars rating={photo.rating} onRate={onRate} size="sm" />
+        <ColorLabelPicker label={photo.label} onChange={onLabel} size="sm" />
       </div>
     </section>
   );

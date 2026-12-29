@@ -137,6 +137,18 @@ fn field_value(document: &roxmltree::Document<'_>, name: &str) -> Option<String>
     None
 }
 
+fn normalize_read_label(raw: String) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(
+        canonical_label(trimmed)
+            .map(str::to_string)
+            .unwrap_or_else(|| trimmed.to_string()),
+    )
+}
+
 fn from_document(document: &roxmltree::Document<'_>) -> RatingLabel {
     let rating = field_value(document, "Rating")
         .and_then(|raw| raw.parse::<i32>().ok())
@@ -145,7 +157,7 @@ fn from_document(document: &roxmltree::Document<'_>) -> RatingLabel {
 
     RatingLabel {
         rating,
-        label: field_value(document, "Label").filter(|label| !label.is_empty()),
+        label: field_value(document, "Label").and_then(normalize_read_label),
     }
 }
 
@@ -161,7 +173,7 @@ fn from_text_lenient(text: &str) -> RatingLabel {
         rating,
         label: find_attribute_value(text, "Label")
             .or_else(|| find_element_value(text, "Label"))
-            .filter(|label| !label.is_empty()),
+            .and_then(normalize_read_label),
     }
 }
 
@@ -388,27 +400,44 @@ fn default_sidecar(photo: &Path) -> PathBuf {
         .unwrap_or_else(|| photo.with_extension("xmp"))
 }
 
+fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 fn write_field(photo: &Path, field: Field, value: Option<&str>) -> Result<RatingLabel, String> {
     if !photo.is_file() {
         return Err(format!("找不到照片：{}", photo.display()));
     }
 
-    let sidecar = find_sidecar(photo).unwrap_or_else(|| default_sidecar(photo));
-    let text = match read_sidecar_bytes(&sidecar) {
-        Ok(bytes) => {
-            String::from_utf8(bytes).map_err(|_| "XMP 不是有效的 UTF-8，已保留原檔".to_string())?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => template(),
-        Err(error) => return Err(format!("無法讀取 XMP：{error}")),
-    };
+    // Retry once if an external editor (e.g. Lightroom) modified the sidecar
+    // between our read and atomic rename so external edits are not clobbered.
+    for attempt in 0..2 {
+        let sidecar = find_sidecar(photo).unwrap_or_else(|| default_sidecar(photo));
+        let before = file_stamp(&sidecar);
+        let text = match read_sidecar_bytes(&sidecar) {
+            Ok(bytes) => String::from_utf8(bytes)
+                .map_err(|_| "XMP 不是有效的 UTF-8，已保留原檔".to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => template(),
+            Err(error) => return Err(format!("無法讀取 XMP：{error}")),
+        };
 
-    match patch(&text, field, value)? {
-        Some(patched) => {
-            write_atomic(&sidecar, patched.as_bytes())?;
-            Ok(read_rating_label(photo))
+        let Some(patched) = patch(&text, field, value)? else {
+            return Ok(read_rating_label(photo));
+        };
+
+        if file_stamp(&sidecar) != before {
+            if attempt == 0 {
+                continue;
+            }
+            return Err("XMP 剛被其他程式修改，請重試".to_string());
         }
-        None => Ok(read_rating_label(photo)),
+
+        write_atomic(&sidecar, patched.as_bytes())?;
+        return Ok(read_rating_label(photo));
     }
+
+    Ok(read_rating_label(photo))
 }
 
 /// Writes `xmp:Rating` (clamped to 0 - 5) without touching the RAW file.
@@ -735,5 +764,16 @@ mod tests {
             .expect("patch should succeed")
             .expect("empty element should be removed");
         assert!(!patched_elem.contains("xmp:Label"));
+    }
+
+    #[test]
+    fn normalizes_known_label_casing_on_read() {
+        let lower = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="red"/></rdf:RDF>"#;
+        let doc = roxmltree::Document::parse(lower).unwrap();
+        assert_eq!(from_document(&doc).label.as_deref(), Some("Red"));
+
+        let custom = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Purple"/></rdf:RDF>"#;
+        let doc = roxmltree::Document::parse(custom).unwrap();
+        assert_eq!(from_document(&doc).label.as_deref(), Some("Purple"));
     }
 }

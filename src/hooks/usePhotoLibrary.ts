@@ -33,7 +33,7 @@ import { useDebouncedValue } from "./useDebouncedValue";
 const SETTLE_DELAY_MS = 120;
 
 export type NoticeKind = "info" | "error";
-export type Notice = (text: string, kind?: NoticeKind) => void;
+export type Notice = (text: string, kind?: NoticeKind, durationMs?: number) => void;
 
 /** Dual-mode filter state: chips and a free-form expression stay in sync. */
 export interface FilterState {

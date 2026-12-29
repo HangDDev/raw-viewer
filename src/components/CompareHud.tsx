@@ -4,6 +4,7 @@ import { RatingStars } from "./RatingStars";
 
 interface CompareHudProps {
   side: CompareSide;
+  focused: boolean;
   photo: PhotoEntry;
   info: ImageInfo | null;
   onRate: (rating: number) => void;
@@ -28,12 +29,15 @@ function formatParams(info: ImageInfo | null): string {
  * top, clickable rating and colour label at the bottom. The capsules stay
  * translucent and only the marks row accepts pointer events.
  */
-export function CompareHud({ side, photo, info, onRate, onLabel }: CompareHudProps) {
+export function CompareHud({ side, focused, photo, info, onRate, onLabel }: CompareHudProps) {
   return (
     <>
-      <div className="compare-hud">
+      <div className={`compare-hud${focused ? " is-focused" : ""}`}>
         <div className="compare-hud__head">
-          <span className={`compare-hud__tag compare-hud__tag--${side}`}>{side === "left" ? "基準" : "對比"}</span>
+          <span className={`compare-hud__tag${focused ? " compare-hud__tag--focused" : ""}`}>
+            {side === "left" ? "基準" : "對比"}
+            {focused ? " · 焦點" : ""}
+          </span>
           <span className="compare-hud__name" title={photo.path}>
             {photo.name}
           </span>

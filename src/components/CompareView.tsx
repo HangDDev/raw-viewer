@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
@@ -41,6 +42,8 @@ interface CompareViewProps {
   showPeaking: boolean;
   peakingColor: PeakingColor;
   peakingSensitivity: PeakingSensitivity;
+  /** True while a modal dialog owns the keyboard. */
+  shortcutsDisabled?: boolean;
   onStateChange: (state: PhotoCanvasState) => void;
   onAnalysisChange: (state: AnalysisState, tier: RenderTier) => void;
   onRate: (rating: number, path: string) => void;
@@ -99,6 +102,7 @@ export function CompareView({
   showPeaking,
   peakingColor,
   peakingSensitivity,
+  shortcutsDisabled = false,
   onStateChange,
   onAnalysisChange,
   onRate,
@@ -248,12 +252,53 @@ export function CompareView({
 
   const handleDividerReset = useCallback(() => setSplitRatio(DEFAULT_SPLIT), []);
 
+  const handleDividerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".compare__controls")) return;
+
+    const step = 0.05;
+    switch (event.key) {
+      case "ArrowLeft":
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitRatio((ratio) => Math.max(MIN_SPLIT, ratio - step));
+        break;
+      case "ArrowRight":
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitRatio((ratio) => Math.min(MAX_SPLIT, ratio + step));
+        break;
+      case "Home":
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitRatio(MIN_SPLIT);
+        break;
+      case "End":
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitRatio(MAX_SPLIT);
+        break;
+      case "Enter":
+      case "0":
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitRatio(DEFAULT_SPLIT);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
   // One `Z` for the whole split view: the focused pane leads (both when synced).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.key !== "z" && event.key !== "Z") return;
+      if (event.defaultPrevented || shortcutsDisabled) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code !== "KeyZ") return;
 
       event.preventDefault();
       const handle = focusSide === "left" ? leftHandle.current : rightHandle.current;
@@ -262,7 +307,7 @@ export function CompareView({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [focusSide]);
+  }, [focusSide, shortcutsDisabled]);
 
   // The anchor may sit outside the preload window: make sure its EXIF arrives.
   useEffect(() => {
@@ -302,7 +347,7 @@ export function CompareView({
       <div
         key={side}
         ref={side === "left" ? leftPaneRef : rightPaneRef}
-        className={`compare__pane${focused ? " is-focused" : ""}`}
+        className={`compare__pane compare__pane--${side}${focused ? " is-focused" : ""}`}
         style={side === "left" ? { flex: `0 0 ${(splitRatio * 100).toFixed(2)}%` } : undefined}
         onPointerDownCapture={() => onFocus(side)}
       >
@@ -328,6 +373,7 @@ export function CompareView({
             captures the pointer for panning). */}
         <CompareHud
           side={side}
+          focused={focused}
           photo={photo}
           info={info}
           onRate={(rating) => onRate(rating, photo.path)}
@@ -344,8 +390,9 @@ export function CompareView({
       <div
         className="compare__divider"
         role="separator"
+        tabIndex={0}
         aria-orientation="vertical"
-        aria-label="拖曳調整左右比例（雙擊回復 50/50）"
+        aria-label="拖曳或以左右方向鍵調整比例（雙擊或按 Enter 回復 50/50）"
         aria-valuenow={Math.round(splitRatio * 100)}
         aria-valuemin={Math.round(MIN_SPLIT * 100)}
         aria-valuemax={Math.round(MAX_SPLIT * 100)}
@@ -354,26 +401,39 @@ export function CompareView({
         onPointerUp={handleDividerPointerUp}
         onPointerCancel={handleDividerPointerUp}
         onDoubleClick={handleDividerReset}
-      >
-        <div className="compare__controls" role="group" aria-label="對比控制">
-          <button
-            type="button"
-            className={`compare__control${sync ? " is-on" : ""}`}
-            title="同步縮放與平移（關閉後可單獨調整單側）"
-            onClick={handleToggleSync}
-          >
-            {sync ? "同步" : "獨立"}
-          </button>
-          <button type="button" className="compare__control" title="互換左右 (Shift+C)" onClick={onSwap}>
-            ⇄
-          </button>
-          <button type="button" className="compare__control" title="將右側設為基準" onClick={onPromote}>
-            基準
-          </button>
-        </div>
-      </div>
+        onKeyDown={handleDividerKeyDown}
+      />
 
       {renderPane("right")}
+
+      <div className="compare__controls" role="group" aria-label="對比控制">
+        <button
+          type="button"
+          className={`compare__control${sync ? " is-on" : ""}`}
+          aria-pressed={sync}
+          title="同步縮放與平移（關閉後可單獨調整單側）"
+          onClick={handleToggleSync}
+        >
+          {sync ? "同步" : "獨立"}
+        </button>
+        <button
+          type="button"
+          className="compare__control"
+          aria-label="互換左右照片 (Shift+C)"
+          title="互換左右 (Shift+C)"
+          onClick={onSwap}
+        >
+          ⇄
+        </button>
+        <button
+          type="button"
+          className="compare__control"
+          title="將右側照片設為新的基準"
+          onClick={onPromote}
+        >
+          設為基準
+        </button>
+      </div>
     </div>
   );
 }

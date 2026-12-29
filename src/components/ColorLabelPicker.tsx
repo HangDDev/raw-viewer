@@ -6,12 +6,18 @@ export const COLOR_LABELS = [
   { name: "Blue", colour: "#3b82f6", title: "藍色" },
 ] as const;
 
+function findColour(name: string | null) {
+  if (!name) return undefined;
+  const lower = name.trim().toLowerCase();
+  return COLOR_LABELS.find((entry) => entry.name.toLowerCase() === lower);
+}
+
 export function labelColour(name: string | null): string | undefined {
-  return COLOR_LABELS.find((entry) => entry.name === name)?.colour;
+  return findColour(name)?.colour;
 }
 
 export function labelTitle(name: string | null): string | undefined {
-  return COLOR_LABELS.find((entry) => entry.name === name)?.title;
+  return findColour(name)?.title;
 }
 
 interface ColorLabelPickerProps {
@@ -22,10 +28,12 @@ interface ColorLabelPickerProps {
 }
 
 export function ColorLabelPicker({ label, onChange, size = "sm" }: ColorLabelPickerProps) {
+  const activeCanonical = findColour(label)?.name ?? null;
+
   return (
     <span className={`labels labels--${size}`} role="group" aria-label="顏色標籤">
       {COLOR_LABELS.map((entry) => {
-        const active = entry.name === label;
+        const active = entry.name === activeCanonical;
         const className = [
           "labels__dot",
           active ? "is-active" : "",
@@ -33,10 +41,16 @@ export function ColorLabelPicker({ label, onChange, size = "sm" }: ColorLabelPic
         ]
           .filter(Boolean)
           .join(" ");
-        const style = { backgroundColor: entry.colour };
+        const swatch = (
+          <span className="labels__swatch" style={{ backgroundColor: entry.colour }} aria-hidden="true" />
+        );
 
         if (!onChange) {
-          return <span key={entry.name} className={className} style={style} title={entry.title} aria-hidden="true" />;
+          return (
+            <span key={entry.name} className={className} title={entry.title} aria-hidden="true">
+              {swatch}
+            </span>
+          );
         }
 
         return (
@@ -44,11 +58,13 @@ export function ColorLabelPicker({ label, onChange, size = "sm" }: ColorLabelPic
             key={entry.name}
             type="button"
             className={className}
-            style={style}
             title={active ? `清除${entry.title}` : entry.title}
             aria-label={entry.title}
+            aria-pressed={active}
             onClick={() => onChange(active ? null : entry.name)}
-          />
+          >
+            {swatch}
+          </button>
         );
       })}
     </span>

@@ -30,7 +30,14 @@ interface ViewerProps {
   showPeaking: boolean;
   peakingColor: PeakingColor;
   peakingSensitivity: PeakingSensitivity;
+  /** True while a modal dialog owns the keyboard. */
+  shortcutsDisabled?: boolean;
   onAnalysisChange: (state: AnalysisState, tier: RenderTier) => void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return Boolean(element && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)));
 }
 
 /**
@@ -50,15 +57,19 @@ export function Viewer({
   showPeaking,
   peakingColor,
   peakingSensitivity,
+  shortcutsDisabled = false,
   onAnalysisChange,
 }: ViewerProps) {
   const handleRef = useRef<PhotoCanvasHandle | null>(null);
 
-  // `Z` toggles between fit and 100%.
+  // `Z` toggles between fit and 100%, never intercepting text input, modifiers
+  // (e.g. Ctrl+Z) or active modal dialogs.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.key === "z" || event.key === "Z") {
+      if (event.defaultPrevented || shortcutsDisabled) return;
+      if (isEditableTarget(event.target)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code === "KeyZ") {
         event.preventDefault();
         handleRef.current?.toggleZoom();
       }
@@ -66,7 +77,7 @@ export function Viewer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [shortcutsDisabled]);
 
   const handleZoom = useCallback((state: PhotoCanvasState) => onStateChange(state), [onStateChange]);
 

@@ -133,3 +133,19 @@ test("formatFilter round-trips through parseFilter", () => {
     assert.deepEqual(parseFilter(formatted), parseFilter(query), `${query} → ${formatted}`);
   }
 });
+
+test("Chinese aliases and full-width punctuation match English equivalents", () => {
+  assert.equal(matches(">= 4 且 紅色", RED_FOUR), true);
+  assert.equal(matches(">= 4 且 紅色", RED_THREE), false);
+  assert.equal(matches("未評 或 無色", PLAIN_ONE), true);
+  assert.equal(matches("未評 或 無色", PLAIN_ZERO), true);
+  assert.equal(matches("未評 或 無色", RED_FOUR), false);
+  assert.equal(matches("非 藍色", RED_FOUR), true);
+  assert.equal(matches("非藍色", BLUE_THREE), false);
+  assert.equal(matches("4星 且 紅", RED_FOUR), true);
+  assert.equal(matches("星等 >= 3 且 顏色 = 藍", BLUE_THREE), true);
+  assert.equal(matches("（＞＝ ３ 且 红色）或 黄色", RED_THREE), true);
+  assert.equal(matches("（＞＝ ３ 且 红色）或 黄色", YELLOW_TWO), true);
+  assert.equal(matches("（＞＝ ３ 且 红色）或 黄色", BLUE_FIVE), false);
+  assert.deepEqual(parseFilter("全部"), { kind: "all" });
+});

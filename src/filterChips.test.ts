@@ -57,6 +57,8 @@ test("non chip-shaped expressions are reported as custom", () => {
   assert.equal(nodeToChips(parseFilter(">= 3 and <= 5")), null);
   assert.equal(nodeToChips(parseFilter("not red")), null);
   assert.equal(nodeToChips(parseFilter("red and blue")), null);
+  assert.equal(nodeToChips(parseFilter("3 and 4 and red")), null);
+  assert.equal(nodeToChips(parseFilter("3 and red and blue")), null);
   assert.equal(nodeToChips(parseFilter("> 2 and (blue or yellow)")), null);
 });
 

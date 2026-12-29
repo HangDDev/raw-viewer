@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import "./App.css";
 import { warmFolder, isRejectFolder } from "./api";
@@ -134,10 +134,11 @@ function App() {
   } = useCompareMode({ visible, index, activePath: active?.path ?? null, select, notify: push });
 
   // Silent, once per session, and never allowed to interrupt culling.
-  // `push` lets the manual check (status bar badge) report its outcome.
+  // Background checks surface a quiet status-bar pill; the modal opens only on demand.
   const updater = useUpdater(push);
-  const updatePromptOpen = updater.update !== null;
+  const updatePromptOpen = updater.update !== null && updater.promptOpen;
   const dismissUpdate = updater.dismiss;
+  const updateBusy = updater.phase === "downloading" || updater.phase === "installing";
 
   // In compare mode every keyboard action targets the focused pane.
   const compareTargetPath = compareEnabled
@@ -154,6 +155,7 @@ function App() {
   // One-click hand-off to Lightroom / Photoshop: detection, memory, sending.
   const sendToEditor = useSendToEditor({
     photos,
+    visible,
     folder,
     notify: push,
     flushMarks,
@@ -161,6 +163,36 @@ function App() {
   });
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [filterQueryOpen, setFilterQueryOpen] = useState(false);
+  const filterQueryInputRef = useRef<HTMLInputElement>(null);
+
+  const openFilterQuery = useCallback(() => {
+    setFilterQueryOpen(true);
+    window.requestAnimationFrame(() => {
+      filterQueryInputRef.current?.focus();
+      filterQueryInputRef.current?.select();
+    });
+  }, []);
+
+  const toggleFilterQuery = useCallback(() => {
+    const lockedOpen = filter.mode === "custom" || Boolean(filter.error);
+    if (filterQueryOpen || lockedOpen) {
+      if (lockedOpen) {
+        filterQueryInputRef.current?.focus();
+      } else {
+        setFilterQueryOpen(false);
+      }
+    } else {
+      openFilterQuery();
+    }
+  }, [filter.error, filter.mode, filterQueryOpen, openFilterQuery]);
+
+  const closeFilterQuery = useCallback(() => setFilterQueryOpen(false), []);
+
+  const handleResetFilter = useCallback(() => {
+    resetFilter();
+    setFilterQueryOpen(false);
+  }, [resetFilter]);
 
   const [analysis, setAnalysis] = useState<{ state: AnalysisState; tier: RenderTier } | null>(null);
 
@@ -235,7 +267,7 @@ function App() {
 
       // The update card is modal: it owns the keyboard while it is visible.
       if (updatePromptOpen) {
-        if (event.code === "Escape") {
+        if (event.code === "Escape" && !updateBusy) {
           event.preventDefault();
           dismissUpdate();
         }
@@ -268,6 +300,13 @@ function App() {
         return;
       }
 
+      // `/` expands and focuses the advanced filter expression box.
+      if (!event.shiftKey && (event.key === "/" || event.code === "Slash") && photos.length > 0) {
+        event.preventDefault();
+        openFilterQuery();
+        return;
+      }
+
       // Digits work on any layout and on the numeric keypad.
       const digit = /^(?:Digit|Numpad)([0-9])$/.exec(event.code);
       if (digit) {
@@ -281,11 +320,17 @@ function App() {
       }
 
       switch (event.code) {
+        case "Backslash":
+          if (compareEnabled) {
+            event.preventDefault();
+            compareSetFocus(compareFocus === "left" ? "right" : "left");
+          }
+          break;
         case "Escape":
           event.preventDefault();
           // Leaving compare wins over resetting the filter.
           if (compareEnabled) compareExit();
-          else resetFilter();
+          else handleResetFilter();
           break;
         case "KeyC":
           event.preventDefault();
@@ -364,19 +409,22 @@ function App() {
     compareEnter,
     compareExit,
     compareFocus,
+    compareSetFocus,
     compareSwap,
     compareTargetPath,
     current?.path,
     dismissUpdate,
     handleLabel,
     handleRate,
+    handleResetFilter,
     inspector,
     next,
+    openFilterQuery,
     openNewFolder,
+    photos.length,
     previous,
     rawSensor.toggle,
     reject,
-    resetFilter,
     select,
     shortcutsOpen,
     toggleClipping,
@@ -384,12 +432,21 @@ function App() {
     toggleInspector,
     togglePeaking,
     undo,
+    updateBusy,
     updatePromptOpen,
     visible.length,
   ]);
 
   const filmstripOpen = filmstrip && visible.length > 0;
   const insideRejectFolder = isRejectFolder(folder);
+  const hasActiveFilter = filter.ast.kind !== "all" || filter.query.trim().length > 0;
+  const modalOpen = shortcutsOpen || updatePromptOpen;
+  const hasPhoto = Boolean(focusedPhoto);
+  const focusedIndex = (() => {
+    if (!compareEnabled || !focusedPhoto) return index;
+    const found = visible.findIndex((photo) => photo.path === focusedPhoto.path);
+    return found >= 0 ? found : index;
+  })();
 
   return (
     <div className="app">
@@ -404,15 +461,15 @@ function App() {
         <button
           type="button"
           className="toggle toggle--solid"
-          disabled={!current || insideRejectFolder}
-          onClick={() => reject()}
+          disabled={!hasPhoto || insideRejectFolder}
+          onClick={() => reject(compareTargetPath)}
           title={
             insideRejectFolder
               ? "此目錄已是隔離目錄，無法再次隔離 (X)"
-              : "隔離目前照片到 _Rejected (X / Delete)"
+              : "隔離目前焦點照片到 _Rejected (X / Delete)"
           }
         >
-          隔離 (X)
+          隔離<span className="toggle__key"> (X)</span>
         </button>
         <button
           type="button"
@@ -423,21 +480,22 @@ function App() {
         >
           復原隔離{undoDepth > 0 ? ` (${undoDepth})` : ""}
         </button>
-        <button type="button" className="toggle" onClick={resetFilter} title="重設篩選 (Esc)">
-          重設
-        </button>
         <span className="toolbar__divider" />
         <button
           type="button"
-          className={`toggle${inspector ? " is-on" : ""}`}
-          title="檢視面板：直方圖與拍攝參數 (H)"
+          className={`toggle${inspector && hasPhoto ? " is-on" : ""}`}
+          disabled={!hasPhoto}
+          aria-pressed={inspector && hasPhoto}
+          title="檢視面板：直方圖與拍攝參數 (H / I)"
           onClick={toggleInspector}
         >
           檢視面板
         </button>
         <button
           type="button"
-          className={`toggle${clipping ? " is-on" : ""}`}
+          className={`toggle${clipping && hasPhoto ? " is-on" : ""}`}
+          disabled={!hasPhoto}
+          aria-pressed={clipping && hasPhoto}
           title="高光溢出 / 陰影溢出警告 (J)"
           onClick={toggleClipping}
         >
@@ -445,20 +503,22 @@ function App() {
         </button>
         <button
           type="button"
-          className={`toggle${peaking ? " is-on" : ""}`}
-          title="焦點峰值：以邊緣高亮輔助手動對焦 (P)"
+          className={`toggle${peaking && hasPhoto ? " is-on" : ""}`}
+          disabled={!hasPhoto}
+          aria-pressed={peaking && hasPhoto}
+          title="峰值對焦：以邊緣高亮輔助手動對焦 (P)"
           onClick={togglePeaking}
         >
-          峰值對焦 (P)
+          峰值對焦<span className="toggle__key"> (P)</span>
         </button>
-        {peaking ? (
-          <div className="peaking-controls" role="group" aria-label="焦點峰值設定">
+        {peaking && hasPhoto ? (
+          <div className="peaking-controls" role="group" aria-label="峰值對焦設定">
             {PEAKING_SWATCHES.map((swatch) => (
               <button
                 key={swatch.value}
                 type="button"
                 className={`peaking-swatch${peakingColor === swatch.value ? " is-active" : ""}`}
-                style={{ backgroundColor: swatch.colour }}
+                style={{ "--swatch-color": swatch.colour } as CSSProperties}
                 title={swatch.title}
                 aria-label={swatch.title}
                 aria-pressed={peakingColor === swatch.value}
@@ -468,6 +528,7 @@ function App() {
             <button
               type="button"
               className="peaking-level"
+              aria-label={`切換峰值靈敏度（目前：${PEAKING_LEVEL_LABELS[peakingSensitivity]}）`}
               title="峰值靈敏度（低 → 中 → 高）"
               onClick={() =>
                 setPeakingSensitivity(
@@ -483,10 +544,11 @@ function App() {
           type="button"
           className={`toggle${compareEnabled ? " is-on" : ""}`}
           disabled={visible.length < 2}
+          aria-pressed={compareEnabled}
           onClick={() => (compareEnabled ? compareExit() : compareEnter())}
-          title={visible.length < 2 ? "至少需要兩張照片才能對比" : "雙圖同步對比 (C) · Shift+C 互換左右"}
+          title={visible.length < 2 ? "至少需要兩張照片才能對比" : "雙圖同步對比 (C) · Shift+C 互換左右 · \\ 切焦點"}
         >
-          雙圖對比 (C)
+          雙圖對比<span className="toggle__key"> (C)</span>
         </button>
         <SendToEditorButton
           editors={sendToEditor.editors}
@@ -511,6 +573,12 @@ function App() {
           photos={photos}
           shown={visible.length}
           filter={filter}
+          hasActiveFilter={hasActiveFilter}
+          queryOpen={filterQueryOpen}
+          queryInputRef={filterQueryInputRef}
+          onToggleQuery={toggleFilterQuery}
+          onCloseQuery={closeFilterQuery}
+          onReset={handleResetFilter}
           onToggleRating={toggleRatingChip}
           onToggleLabel={toggleLabelChip}
           onJoinChange={setChipJoin}
@@ -538,6 +606,7 @@ function App() {
               showPeaking={peaking}
               peakingColor={peakingColor}
               peakingSensitivity={peakingSensitivity}
+              shortcutsDisabled={modalOpen}
               onStateChange={handleViewerState}
               onAnalysisChange={handleAnalysis}
               onRate={handleRate}
@@ -556,21 +625,57 @@ function App() {
               showPeaking={peaking}
               peakingColor={peakingColor}
               peakingSensitivity={peakingSensitivity}
+              shortcutsDisabled={modalOpen}
               onAnalysisChange={handleAnalysis}
             />
           ) : photos.length > 0 ? (
             <div className="empty-state">
               <p className="empty-state__description">目前篩選沒有符合的照片</p>
-              <button type="button" className="button button--primary" onClick={resetFilter}>
+              <button type="button" className="button button--primary" onClick={handleResetFilter}>
                 顯示全部
               </button>
+            </div>
+          ) : folder !== null && !isScanning && !error && sendToEditor.staged > 0 ? (
+            <div className="empty-state">
+              <h2 className="empty-state__heading">已將 {sendToEditor.staged} 張照片暫存至 _Selected</h2>
+              <p className="empty-state__description">
+                原資料夾中的照片已暫存到 <code>_Selected</code> 供 Lightroom Classic 匯入，完成匯入後可一鍵還原。
+              </p>
+              <div className="empty-state__actions">
+                <button
+                  type="button"
+                  className="button button--primary"
+                  disabled={sendToEditor.busy}
+                  onClick={() => void sendToEditor.restore()}
+                >
+                  {sendToEditor.busy ? "還原中…" : `還原 ${sendToEditor.staged} 張照片回原資料夾`}
+                </button>
+                <button type="button" className="button" onClick={openNewFolder}>
+                  開啟其他資料夾
+                </button>
+              </div>
+            </div>
+          ) : folder !== null && !isScanning && !error && undoDepth > 0 ? (
+            <div className="empty-state">
+              <h2 className="empty-state__heading">此資料夾的照片已全數隔離</h2>
+              <p className="empty-state__description">
+                隔離的照片已安全移至 <code>_Rejected</code>，可隨時復原或開啟其他資料夾。
+              </p>
+              <div className="empty-state__actions">
+                <button type="button" className="button button--primary" onClick={undo}>
+                  復原上一張隔離 (Ctrl+Z)
+                </button>
+                <button type="button" className="button" onClick={openNewFolder}>
+                  開啟其他資料夾
+                </button>
+              </div>
             </div>
           ) : (
             <EmptyState isScanning={isScanning} error={error} onOpenFolder={() => void openFolder()} />
           )}
 
           {hudVisible && focusedPhoto ? (
-            <div className="hud" key={hudTick}>
+            <div className={`hud${compareEnabled ? " hud--compare" : ""}`} key={hudTick}>
               <RatingStars rating={focusedPhoto.rating} size="lg" />
               {focusedPhoto.label ? (
                 <span className="hud__label" style={{ backgroundColor: labelColour(focusedPhoto.label) }}>
@@ -597,7 +702,12 @@ function App() {
                 onToggle: rawSensor.toggle,
               }}
             />
-            <ExifCard photo={focusedPhoto} info={infos[focusedPhoto.path] ?? null} />
+            <ExifCard
+              photo={focusedPhoto}
+              info={infos[focusedPhoto.path] ?? null}
+              onRate={(value) => handleRate(value, compareTargetPath)}
+              onLabel={(value) => handleLabel(value, compareTargetPath)}
+            />
           </aside>
         ) : null}
       </div>
@@ -621,21 +731,23 @@ function App() {
 
       <StatusBar
         photo={focusedPhoto}
-        index={index}
+        index={focusedIndex}
         total={visible.length}
         info={focusedPhoto ? (infos[focusedPhoto.path] ?? null) : null}
         zoomPercent={viewer.percent}
         zoomMode={viewer.mode}
         tier={viewer.tier}
-        onRate={handleRate}
-        onLabel={handleLabel}
+        onRate={(value) => handleRate(value, compareTargetPath)}
+        onLabel={(value) => handleLabel(value, compareTargetPath)}
         appVersion={updater.currentVersion}
+        availableUpdateVersion={updater.update?.version ?? null}
         checkingUpdate={updater.checking}
         onCheckUpdate={updater.checkNow}
+        onOpenUpdate={updater.openPrompt}
         onShowShortcuts={showShortcuts}
       />
 
-      {updater.update ? (
+      {updater.update && updater.promptOpen ? (
         <UpdatePrompt
           update={updater.update}
           phase={updater.phase}

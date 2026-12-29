@@ -39,6 +39,66 @@ export class FilterSyntaxError extends Error {
 /** Colour words accepted without the `label` keyword. */
 const COLOUR_WORDS = new Set(["red", "yellow", "green", "blue", "purple", "orange", "pink"]);
 
+/** Traditional & Simplified Chinese aliases mapped onto canonical colour names. */
+const COLOUR_ALIASES: Record<string, string> = {
+  紅: "red",
+  紅色: "red",
+  红: "red",
+  红色: "red",
+  黃: "yellow",
+  黃色: "yellow",
+  黄: "yellow",
+  黄色: "yellow",
+  綠: "green",
+  綠色: "green",
+  绿: "green",
+  绿色: "green",
+  藍: "blue",
+  藍色: "blue",
+  蓝: "blue",
+  蓝色: "blue",
+  紫: "purple",
+  紫色: "purple",
+  橙: "orange",
+  橙色: "orange",
+  橘: "orange",
+  橘色: "orange",
+  粉: "pink",
+  粉色: "pink",
+  粉紅: "pink",
+  粉红: "pink",
+};
+
+const FULLWIDTH_SYMBOLS: Record<string, string> = {
+  "（": "(",
+  "）": ")",
+  "＞": ">",
+  "＜": "<",
+  "＝": "=",
+  "：": ":",
+  "！": "!",
+  "＆": "&",
+  "｜": "|",
+};
+
+function normalizeSymbol(character: string | undefined): string {
+  if (!character) return "";
+  return FULLWIDTH_SYMBOLS[character] ?? character;
+}
+
+function asciiDigit(character: string | undefined): string | null {
+  if (!character) return null;
+  if (character >= "0" && character <= "9") return character;
+  const code = character.charCodeAt(0);
+  if (code >= 0xff10 && code <= 0xff19) return String.fromCharCode(code - 0xff10 + 0x30);
+  return null;
+}
+
+function resolveColour(word: string): string | null {
+  if (COLOUR_WORDS.has(word)) return word;
+  return COLOUR_ALIASES[word] ?? null;
+}
+
 type TokenType = "lparen" | "rparen" | "and" | "or" | "not" | "op" | "number" | "word" | "star" | "eof";
 
 interface Token {
@@ -54,14 +114,16 @@ function tokenize(text: string): Token[] {
   let index = 0;
 
   while (index < text.length) {
-    const character = text[index];
+    const raw = text[index];
 
-    if (/\s/.test(character)) {
+    if (/\s/.test(raw)) {
       index += 1;
       continue;
     }
 
     const start = index;
+    const character = normalizeSymbol(raw);
+    const nextChar = normalizeSymbol(text[index + 1]);
 
     if (character === "(" || character === ")") {
       tokens.push({ type: character === "(" ? "lparen" : "rparen", start, end: index + 1 });
@@ -70,14 +132,14 @@ function tokenize(text: string): Token[] {
     }
 
     if (character === "&" || character === "|") {
-      const doubled = text[index + 1] === character;
+      const doubled = nextChar === character;
       tokens.push({ type: character === "&" ? "and" : "or", start, end: index + (doubled ? 2 : 1) });
       index += doubled ? 2 : 1;
       continue;
     }
 
     if (character === "!") {
-      if (text[index + 1] === "=") {
+      if (nextChar === "=") {
         tokens.push({ type: "op", value: "!=", start, end: index + 2 });
         index += 2;
       } else {
@@ -88,7 +150,7 @@ function tokenize(text: string): Token[] {
     }
 
     if (character === ">" || character === "<" || character === "=" || character === ":") {
-      const operator = character === ":" ? "=" : text[index + 1] === "=" ? `${character}=` : character;
+      const operator = character === ":" ? "=" : nextChar === "=" ? `${character}=` : character;
       tokens.push({ type: "op", value: operator, start, end: start + operator.length });
       index = start + operator.length;
       continue;
@@ -100,15 +162,41 @@ function tokenize(text: string): Token[] {
       continue;
     }
 
-    if (/[0-9]/.test(character)) {
-      let end = index;
-      while (end < text.length && /[0-9]/.test(text[end])) end += 1;
-      tokens.push({ type: "number", number: Number(text.slice(index, end)), start, end });
+    if (raw === "且") {
+      tokens.push({ type: "and", start, end: index + 1 });
+      index += 1;
+      continue;
+    }
+
+    if (raw === "或") {
+      const length = text[index + 1] === "者" ? 2 : 1;
+      tokens.push({ type: "or", start, end: index + length });
+      index += length;
+      continue;
+    }
+
+    if (raw === "非") {
+      tokens.push({ type: "not", start, end: index + 1 });
+      index += 1;
+      continue;
+    }
+
+    const firstDigit = asciiDigit(raw);
+    if (firstDigit !== null) {
+      let digits = firstDigit;
+      let end = index + 1;
+      while (end < text.length) {
+        const nextDigit = asciiDigit(text[end]);
+        if (nextDigit === null) break;
+        digits += nextDigit;
+        end += 1;
+      }
+      tokens.push({ type: "number", number: Number(digits), start, end });
       index = end;
       continue;
     }
 
-    if (/[A-Za-z_]/.test(character)) {
+    if (/[A-Za-z_]/.test(raw)) {
       let end = index;
       while (end < text.length && /[A-Za-z0-9_-]/.test(text[end])) end += 1;
 
@@ -122,7 +210,28 @@ function tokenize(text: string): Token[] {
       continue;
     }
 
-    throw new FilterSyntaxError(`無法辨識的字元「${character}」`, start);
+    if (/[\u4e00-\u9fff]/.test(raw)) {
+      let end = index;
+      while (
+        end < text.length &&
+        /[\u4e00-\u9fff]/.test(text[end]) &&
+        text[end] !== "且" &&
+        text[end] !== "或" &&
+        text[end] !== "非"
+      ) {
+        end += 1;
+      }
+
+      const word = text.slice(index, end);
+      if (word === "和" || word === "與" || word === "与") tokens.push({ type: "and", start, end });
+      else if (word === "不是" || word === "不含") tokens.push({ type: "not", start, end });
+      else tokens.push({ type: "word", value: word, start, end });
+
+      index = end;
+      continue;
+    }
+
+    throw new FilterSyntaxError(`無法辨識的字元「${raw}」`, start);
   }
 
   tokens.push({ type: "eof", start: text.length, end: text.length });
@@ -141,7 +250,7 @@ class Parser {
     const node = this.parseOr();
     const token = this.peek();
     if (token.type !== "eof") {
-      throw new FilterSyntaxError("多餘的內容（是否漏了 and / or？）", token.start);
+      throw new FilterSyntaxError("多餘的內容（是否漏了 且 / 或 或 and / or？）", token.start);
     }
     return node;
   }
@@ -205,7 +314,10 @@ class Parser {
       const value = ratingValue(token);
       if (this.peek().type === "star") {
         this.next();
-      } else if (this.peek().type === "word" && (this.peek().value === "star" || this.peek().value === "stars")) {
+      } else if (
+        this.peek().type === "word" &&
+        (this.peek().value === "star" || this.peek().value === "stars" || this.peek().value === "星")
+      ) {
         this.next();
       }
       return { kind: "rating", op: "=", value };
@@ -225,42 +337,70 @@ class Parser {
       switch (word) {
         case "all":
         case "any":
+        case "全部":
+        case "所有":
           return { kind: "all" };
         case "unrated":
+        case "未評":
+        case "未评":
+        case "未評級":
+        case "未评级":
+        case "無星":
+        case "无星":
           return { kind: "rating", op: "=", value: 0 };
         case "unlabeled":
         case "unlabelled":
         case "nocolor":
         case "no-color":
         case "none":
+        case "無色":
+        case "无色":
+        case "無色標":
+        case "无色标":
+        case "無標記":
+        case "无标记":
           return { kind: "label", value: null };
         case "rating":
         case "star":
         case "stars":
-        case "r": {
+        case "r":
+        case "星等":
+        case "星級":
+        case "星级":
+        case "評級":
+        case "评级": {
           const operator = this.peek();
           if (operator.type !== "op") {
-            throw new FilterSyntaxError("比較符號（>、>=、<、<=、=）", operator.start);
+            throw new FilterSyntaxError("這裡需要比較符號（>、>=、<、<=、=）", operator.start);
           }
           this.next();
           return { kind: "rating", op: operator.value as RatingOp, value: this.expectRating() };
         }
         case "label":
         case "color":
-        case "colour": {
+        case "colour":
+        case "顏色":
+        case "颜色":
+        case "色標":
+        case "色标":
+        case "標籤":
+        case "标签": {
           const separator = this.peek();
           if (separator.type === "op" && separator.value === "=") this.next();
 
           const name = this.peek();
           if (name.type !== "word") {
-            throw new FilterSyntaxError("顏色名稱（red / yellow / green / blue…）", name.start);
+            throw new FilterSyntaxError("這裡需要顏色名稱（紅 / 黃 / 綠 / 藍…）", name.start);
           }
           this.next();
-          return { kind: "label", value: (name.value ?? "").toLowerCase() };
+          const rawColour = name.value ?? "";
+          return { kind: "label", value: resolveColour(rawColour) ?? rawColour.toLowerCase() };
         }
-        default:
-          if (COLOUR_WORDS.has(word)) return { kind: "label", value: word };
+        default: {
+          const colour = resolveColour(word);
+          if (colour) return { kind: "label", value: colour };
           throw new FilterSyntaxError(`無法識別的條件「${word}」`, token.start);
+        }
       }
     }
 
@@ -274,7 +414,7 @@ class Parser {
   private expectRating(): number {
     const token = this.peek();
     if (token.type !== "number") {
-      throw new FilterSyntaxError("星等數字", token.start);
+      throw new FilterSyntaxError("這裡需要星等數字（0–5）", token.start);
     }
     this.next();
     return ratingValue(token);

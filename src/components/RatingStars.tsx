@@ -38,6 +38,7 @@ export function RatingStars({ rating, onRate, size = "sm" }: RatingStarsProps) {
             className={className}
             title={value === rating ? `清除星等（${value} 星）` : `${value} 星`}
             aria-label={`${value} 星`}
+            aria-pressed={value === rating}
             onClick={() => onRate(value === rating ? 0 : value)}
           >
             ★

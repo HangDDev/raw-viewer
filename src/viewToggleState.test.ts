@@ -3,9 +3,9 @@ import test from "node:test";
 
 import { DEFAULT_TOGGLES, normalizeToggles } from "./viewToggleState.ts";
 
-test("peaking defaults to off with a red, medium look", () => {
+test("defaults keep the darkroom clean with inspector hidden and peaking off", () => {
   assert.deepEqual(DEFAULT_TOGGLES, {
-    inspector: true,
+    inspector: false,
     clipping: false,
     filmstrip: true,
     peaking: false,

@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import "./SendToEditorButton.css";
 
-import { SELECTED_FOLDER, SYSTEM_CHOICE, detectedChoice } from "../editorChoice";
+import {
+  SELECTED_FOLDER,
+  SYSTEM_CHOICE,
+  detectedChoice,
+  isLightroomTarget,
+  sendButtonLabel,
+} from "../editorChoice";
 import type { EditorChoice, PhotoEditor, SendScope } from "../types";
 
 interface SendToEditorButtonProps {
@@ -27,9 +33,11 @@ interface SendToEditorButtonProps {
   onOpenMenu: () => void;
 }
 
+const MENU_ITEMS = 'button[role^="menuitem"]:not(:disabled)';
+
 /**
- * Split button in the toolbar: the main half sends immediately with the
- * remembered target, the caret opens scope and target selection.
+ * Split button in the toolbar: the main half explicitly states how many photos
+ * will be handed to which editor; the caret opens scope and target selection.
  */
 export function SendToEditorButton({
   editors,
@@ -49,61 +57,99 @@ export function SendToEditorButton({
 }: SendToEditorButtonProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const caretRef = useRef<HTMLButtonElement>(null);
 
-  // Clicking anywhere else - or pressing Escape - closes the menu.
+  const close = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) caretRef.current?.focus();
+  }, []);
+
+  // Outside click closes; capture-phase Escape closes cleanly without leaking
+  // to App's global Escape handler (which would exit Compare or clear filters).
   useEffect(() => {
     if (!open) return undefined;
 
+    const firstItem = menuRef.current?.querySelector<HTMLButtonElement>(MENU_ITEMS);
+    firstItem?.focus();
+
     const handlePointerDown = (event: PointerEvent) => {
       const root = rootRef.current;
-      if (root && !root.contains(event.target as Node)) setOpen(false);
+      if (root && !root.contains(event.target as Node)) close(false);
     };
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        return;
+      }
+
+      const menu = menuRef.current;
+      if (!menu) return;
+      const items = [...menu.querySelectorAll<HTMLButtonElement>(MENU_ITEMS)];
+      if (items.length === 0) return;
+
+      const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(currentIndex + 1 + items.length) % items.length].focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(currentIndex - 1 + items.length) % items.length].focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        items[0].focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        items[items.length - 1].focus();
+      }
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
 
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [open]);
+  }, [close, open]);
 
-  const close = useCallback(() => setOpen(false), []);
-
-  const scopeLabel = scope === "all" ? `全部未隔離照片（${total} 張）` : "目前照片";
-  const title = `${scopeLabel} → ${choice.name}`;
+  const lightroom = isLightroomTarget(choice);
+  const mainDisabled = disabled || busy || (scope === "filtered" && filtered === 0);
+  const mainLabel = sendButtonLabel({ scope, total, filtered, choice, busy, disabled: mainDisabled });
+  const scopeLabel =
+    scope === "filtered"
+      ? `目前篩選結果（${filtered} 張）`
+      : scope === "all"
+        ? `全部未隔離照片（${total} 張）`
+        : "目前照片";
+  const stageHint = lightroom ? `（會先暫存至 ${SELECTED_FOLDER} 供匯入）` : "";
+  const title = `${scopeLabel} → ${choice.name}${stageHint}；送出前會先寫入星等與色標`;
 
   return (
-    <div
-      className="send-split"
-      ref={rootRef}
-      // Inline fallback: the split button must keep its own stacking context even
-      // if a stylesheet ever fails to load.
-      style={{ position: "relative", display: "inline-flex" }}
-    >
+    <div className="send-split" ref={rootRef}>
       <button
         type="button"
         className="send-split__main"
-        disabled={disabled || busy}
+        disabled={mainDisabled}
         onClick={onSend}
-        title={`${title}：送出前會先寫入星等與色標`}
+        title={title}
       >
-        {busy ? "送修中…" : "送修"}
+        {mainLabel}
       </button>
       <button
         type="button"
         className="send-split__caret"
+        ref={caretRef}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="送修選項"
-        title="送修選項：範圍與目標程式"
+        title="送修選項：範圍、目標程式與還原暫存"
         onClick={() => {
           const next = !open;
           setOpen(next);
-          // A side effect must not run inside a state updater: refresh outside.
           if (next) onOpenMenu();
         }}
       >
@@ -111,23 +157,21 @@ export function SendToEditorButton({
       </button>
 
       {open ? (
-        <div
-          className="send-menu"
-          role="menu"
-          aria-label="送修選項"
-          // Inline fallback so the panel always floats instead of reflowing the
-          // toolbar, whatever the stylesheet does.
-          style={{
-            position: "absolute",
-            top: "calc(100% + 6px)",
-            right: 0,
-            zIndex: 999,
-            minWidth: "240px",
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
+        <div className="send-menu" ref={menuRef} role="menu" aria-label="送修選項">
           <p className="send-menu__label">送修範圍</p>
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={scope === "filtered"}
+            className={`send-menu__item${scope === "filtered" ? " is-active" : ""}`}
+            onClick={() => {
+              onScope("filtered");
+              close(true);
+            }}
+          >
+            目前篩選結果
+            <span className="send-menu__count">{filtered} 張</span>
+          </button>
           <button
             type="button"
             role="menuitemradio"
@@ -135,7 +179,7 @@ export function SendToEditorButton({
             className={`send-menu__item${scope === "all" ? " is-active" : ""}`}
             onClick={() => {
               onScope("all");
-              close();
+              close(true);
             }}
           >
             全部未隔離照片
@@ -148,14 +192,14 @@ export function SendToEditorButton({
             className={`send-menu__item${scope === "current" ? " is-active" : ""}`}
             onClick={() => {
               onScope("current");
-              close();
+              close(true);
             }}
           >
             目前照片
           </button>
           {scope === "all" && filtered !== total ? (
             <p className="send-menu__hint">
-              目前篩選顯示 {filtered} 張，送出仍包含全部 {total} 張
+              目前篩選顯示 {filtered} 張；若只要送修篩選結果，請改選「目前篩選結果」
             </p>
           ) : null}
 
@@ -177,7 +221,7 @@ export function SendToEditorButton({
                 title={editor.path}
                 onClick={() => {
                   onChoose(detectedChoice(editor));
-                  close();
+                  close(true);
                 }}
               >
                 {editor.name}
@@ -191,11 +235,17 @@ export function SendToEditorButton({
             className={`send-menu__item${choice.kind === "system" ? " is-active" : ""}`}
             onClick={() => {
               onChoose(SYSTEM_CHOICE);
-              close();
+              close(true);
             }}
           >
             系統預設程式
           </button>
+
+          {lightroom ? (
+            <p className="send-menu__hint">
+              Lightroom 僅匯入資料夾：送修時會將照片暫移至 {SELECTED_FOLDER}，隨時可一鍵還原。
+            </p>
+          ) : null}
 
           <div className="send-menu__sep" />
 
@@ -205,7 +255,7 @@ export function SendToEditorButton({
             className="send-menu__item"
             onClick={() => {
               onPickCustom();
-              close();
+              close(false);
             }}
           >
             選擇其他程式 (.exe)…
@@ -217,7 +267,7 @@ export function SendToEditorButton({
           <button
             type="button"
             role="menuitem"
-            className="send-menu__item send-menu__item--action"
+            className="send-menu__item"
             disabled={staged === 0}
             title={
               staged === 0
@@ -226,7 +276,7 @@ export function SendToEditorButton({
             }
             onClick={() => {
               onRestore();
-              close();
+              close(true);
             }}
           >
             還原 {SELECTED_FOLDER} 照片回原資料夾

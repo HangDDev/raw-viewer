@@ -181,15 +181,21 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
   const clippedAny = percentage(state.histogram?.clippedAny ?? 0, state.histogram?.total ?? 0);
 
   return (
-    <aside className="histogram" aria-label="直方圖">
-      <header className="histogram__header">
+    <section className="histogram" aria-label="直方圖">
+      <div className="histogram__header">
         <span className="histogram__title">直方圖</span>
-        <span className={`histogram__tier histogram__tier--${tier}`}>{tier === "full" ? "原圖" : "預覽"}</span>
+        <span className={`histogram__tier histogram__tier--${tier}`}>{tier === "full" ? "原圖" : "快速預覽"}</span>
         <span className="histogram__spacer" />
-        <button type="button" className="histogram__close" onClick={onHide} title="收合檢視面板 (H)">
+        <button
+          type="button"
+          className="histogram__close"
+          onClick={onHide}
+          aria-label="收合檢視面板"
+          title="收合檢視面板 (H / I)"
+        >
           ×
         </button>
-      </header>
+      </div>
 
       <canvas ref={canvasRef} className="histogram__canvas" width={WIDTH} height={HEIGHT} />
 
@@ -208,7 +214,7 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
 
       {raw.enabled ? (
         <section className="histogram__raw" aria-label="真 RAW 感測器直方圖">
-          <header className="histogram__subheader">
+          <div className="histogram__subheader">
             <span className="histogram__subtitle">真 RAW 感測器</span>
             {raw.data?.supported ? (
               <span className="histogram__tier">
@@ -220,11 +226,12 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
               type="button"
               className="histogram__close"
               onClick={raw.onToggle}
+              aria-label="關閉真 RAW 分析"
               title="關閉真 RAW 分析 (R)"
             >
               ×
             </button>
-          </header>
+          </div>
 
           <canvas ref={sensorRef} className="histogram__canvas" width={WIDTH} height={HEIGHT} />
 
@@ -276,6 +283,6 @@ export function HistogramPanel({ state, tier, onHide, raw }: HistogramPanelProps
       )}
 
       {state.error ? <p className="histogram__error">{state.error}</p> : null}
-    </aside>
+    </section>
   );
 }

@@ -86,9 +86,41 @@ export function isLightroomTarget(choice: EditorChoice): boolean {
   return executableName(choice.path).toLowerCase() === "lightroom.exe";
 }
 
-/** Stored scope; `keepers` was the pre-1.3 default and maps onto the folder. */
+/** Compact editor name for the toolbar split button (`Lightroom Classic` -> `LrC`). */
+export function shortEditorName(choice: EditorChoice): string {
+  if (choice.kind === "system") return "預設";
+  if (choice.id === "lightroom-classic") return "LrC";
+  if (choice.id === "photoshop") return "PS";
+  if (choice.id === "capture-one") return "C1";
+  if (choice.id === "dxo-photolab") return "DxO";
+
+  const stem = choice.name.replace(/\.exe$/i, "").trim();
+  if (stem.length <= 10) return stem || choice.name;
+  return `${stem.slice(0, 9)}…`;
+}
+
+/** Explicit label on the main send button so the user never triggers a blind bulk move. */
+export function sendButtonLabel(options: {
+  scope: SendScope;
+  total: number;
+  filtered: number;
+  choice: EditorChoice;
+  busy: boolean;
+  disabled: boolean;
+}): string {
+  if (options.busy) return "送修中…";
+  if (options.disabled) return "送修";
+
+  const target = shortEditorName(options.choice);
+  if (options.scope === "current") return `送修此張 · ${target}`;
+  const count = options.scope === "filtered" ? options.filtered : options.total;
+  return `送修 ${count} 張 · ${target}`;
+}
+
+/** Stored scope; defaults to `"filtered"` so active filters are respected safely. */
 export function parseStoredScope(raw: string | null): SendScope {
-  return raw === "current" ? "current" : "all";
+  if (raw === "current" || raw === "filtered" || raw === "all") return raw;
+  return "filtered";
 }
 
 /** Paths covered by one send action. */
@@ -96,8 +128,10 @@ export function pickSendPaths(
   photos: PhotoEntry[],
   currentPath: string | null,
   scope: SendScope,
+  visible: PhotoEntry[] = photos,
 ): string[] {
   if (scope === "current") return currentPath ? [currentPath] : [];
+  if (scope === "filtered") return visible.map((photo) => photo.path);
   return photos.map((photo) => photo.path);
 }
 
@@ -109,7 +143,7 @@ export function sendToast(options: {
   firstName?: string | null;
   staged?: boolean;
 }): string {
-  const batch = options.scope === "all";
+  const batch = options.scope !== "current";
   const subject = batch ? `${options.count} 張照片` : (options.firstName ?? `${options.count} 張照片`);
   // Chinese needs no space after 張照片; a Latin file name reads better with one.
   const separator = batch ? "" : " ";

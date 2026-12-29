@@ -13,7 +13,9 @@ import {
   pickSendPaths,
   resolveChoice,
   restoreToast,
+  sendButtonLabel,
   sendToast,
+  shortEditorName,
 } from "./editorChoice.ts";
 import type { EditorChoice, PhotoEditor, PhotoEntry } from "./types.ts";
 
@@ -89,24 +91,94 @@ test("executableName and customChoice read the file name", () => {
   });
 });
 
-test("pickSendPaths covers the whole folder by default", () => {
+test("pickSendPaths covers the whole folder, filtered results, or current photo", () => {
   const list = [photo("a.cr3", 5), photo("b.cr3", 2), photo("c.cr3", 0)];
+  const visible = [list[0], list[2]];
 
-  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "all"), [
+  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "all", visible), [
     "C:\\shoots\\a.cr3",
     "C:\\shoots\\b.cr3",
     "C:\\shoots\\c.cr3",
   ]);
-  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "current"), ["C:\\shoots\\b.cr3"]);
-  assert.deepEqual(pickSendPaths(list, null, "current"), []);
-  assert.deepEqual(pickSendPaths([], null, "all"), []);
+  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "filtered", visible), [
+    "C:\\shoots\\a.cr3",
+    "C:\\shoots\\c.cr3",
+  ]);
+  assert.deepEqual(pickSendPaths(list, "C:\\shoots\\b.cr3", "current", visible), ["C:\\shoots\\b.cr3"]);
+  assert.deepEqual(pickSendPaths(list, null, "current", visible), []);
+  assert.deepEqual(pickSendPaths([], null, "all", []), []);
 });
 
-test("parseStoredScope defaults to the whole folder", () => {
-  assert.equal(parseStoredScope(null), "all");
+test("parseStoredScope defaults to filtered results", () => {
+  assert.equal(parseStoredScope(null), "filtered");
   assert.equal(parseStoredScope("current"), "current");
+  assert.equal(parseStoredScope("filtered"), "filtered");
   assert.equal(parseStoredScope("all"), "all");
-  assert.equal(parseStoredScope("keepers"), "all", "the pre-1.3 value maps onto the folder");
+  assert.equal(parseStoredScope("keepers"), "filtered", "legacy unknown values default to filtered safely");
+});
+
+test("shortEditorName and sendButtonLabel make the send target explicit", () => {
+  assert.equal(shortEditorName(detectedChoice(LIGHTROOM)), "LrC");
+  assert.equal(shortEditorName(detectedChoice(PHOTOSHOP)), "PS");
+  assert.equal(shortEditorName(SYSTEM_CHOICE), "預設");
+  assert.equal(shortEditorName(customChoice("C:\\Tools\\Darktable.exe")), "Darktable");
+  assert.equal(shortEditorName(customChoice("C:\\Tools\\AffinityPhoto2.exe")), "AffinityP…");
+
+  assert.equal(
+    sendButtonLabel({
+      scope: "filtered",
+      total: 42,
+      filtered: 12,
+      choice: detectedChoice(LIGHTROOM),
+      busy: false,
+      disabled: false,
+    }),
+    "送修 12 張 · LrC",
+  );
+  assert.equal(
+    sendButtonLabel({
+      scope: "all",
+      total: 42,
+      filtered: 12,
+      choice: detectedChoice(PHOTOSHOP),
+      busy: false,
+      disabled: false,
+    }),
+    "送修 42 張 · PS",
+  );
+  assert.equal(
+    sendButtonLabel({
+      scope: "current",
+      total: 42,
+      filtered: 12,
+      choice: detectedChoice(PHOTOSHOP),
+      busy: false,
+      disabled: false,
+    }),
+    "送修此張 · PS",
+  );
+  assert.equal(
+    sendButtonLabel({
+      scope: "filtered",
+      total: 42,
+      filtered: 12,
+      choice: detectedChoice(LIGHTROOM),
+      busy: true,
+      disabled: false,
+    }),
+    "送修中…",
+  );
+  assert.equal(
+    sendButtonLabel({
+      scope: "filtered",
+      total: 0,
+      filtered: 0,
+      choice: detectedChoice(LIGHTROOM),
+      busy: false,
+      disabled: true,
+    }),
+    "送修",
+  );
 });
 
 test("isLightroomTarget recognises Lightroom by id or executable name", () => {
@@ -120,6 +192,10 @@ test("sendToast names the editor and the batch", () => {
   assert.equal(
     sendToast({ scope: "all", count: 12, editor: "Lightroom Classic" }),
     "已將 12 張照片傳送至 Lightroom Classic",
+  );
+  assert.equal(
+    sendToast({ scope: "filtered", count: 4, editor: "Photoshop" }),
+    "已將 4 張照片傳送至 Photoshop",
   );
   assert.equal(
     sendToast({ scope: "current", count: 1, editor: "Photoshop", firstName: "DSC_0001.ARW" }),

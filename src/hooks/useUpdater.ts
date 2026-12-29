@@ -22,8 +22,10 @@ export type UpdatePhase = "idle" | "downloading" | "installing" | "error";
 export type UpdateNotice = (text: string, kind?: "info" | "error") => void;
 
 export interface UpdaterApi {
-  /** `null` while no update is pending (or after it was dismissed). */
+  /** `null` while no update is available. */
   update: AvailableUpdate | null;
+  /** True only when the user opened the update modal (startup checks stay quiet). */
+  promptOpen: boolean;
   phase: UpdatePhase;
   downloaded: number;
   /** Total bytes reported by the server, `null` when unknown. */
@@ -33,6 +35,7 @@ export interface UpdaterApi {
   currentVersion: string;
   /** A manual check is in flight. */
   checking: boolean;
+  openPrompt: () => void;
   install: () => void;
   dismiss: () => void;
   /** User triggered check: reports "up to date" / "failed" through toasts. */
@@ -53,6 +56,7 @@ function describe(cause: unknown): string {
  */
 export function useUpdater(notify: UpdateNotice): UpdaterApi {
   const [update, setUpdate] = useState<AvailableUpdate | null>(null);
+  const [promptOpen, setPromptOpen] = useState(false);
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [downloaded, setDownloaded] = useState(0);
   const [total, setTotal] = useState<number | null>(null);
@@ -61,7 +65,6 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
   const [checking, setChecking] = useState(false);
 
   const pending = useRef<Update | null>(null);
-  const dismissed = useRef(false);
   /** Guards against double clicks / overlapping manual checks. */
   const busy = useRef(false);
 
@@ -82,7 +85,7 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
     };
   }, []);
 
-  const adopt = useCallback((found: Update) => {
+  const adopt = useCallback((found: Update, openModal: boolean) => {
     const previous = pending.current;
     if (previous && previous !== found) void previous.close().catch(() => {});
 
@@ -94,6 +97,7 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
     });
     // The plugin knows the running version even when getVersion() is missing.
     setCurrentVersion((current) => current || found.currentVersion);
+    if (openModal) setPromptOpen(true);
   }, []);
 
   useEffect(() => {
@@ -109,12 +113,13 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
           return;
         }
 
-        if (cancelled || dismissed.current || !found) {
+        if (cancelled || !found) {
           if (found) void found.close().catch(() => {});
           return;
         }
 
-        adopt(found);
+        // Background check stays non-intrusive: surface a status-bar badge only.
+        adopt(found, false);
       })();
     }, CHECK_DELAY_MS);
 
@@ -127,6 +132,10 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
       if (lingering) void lingering.close().catch(() => {});
     };
   }, [adopt]);
+
+  const openPrompt = useCallback(() => {
+    if (update !== null) setPromptOpen(true);
+  }, [update]);
 
   const install = useCallback(() => {
     const target = pending.current;
@@ -164,8 +173,7 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
   }, []);
 
   const dismiss = useCallback(() => {
-    dismissed.current = true;
-    setUpdate(null);
+    setPromptOpen(false);
     setPhase("idle");
     setDownloaded(0);
     setTotal(null);
@@ -176,13 +184,16 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
    * User triggered check (status bar version badge).
    *
    * Unlike the startup check this one talks back: "already up to date" and
-   * network failures are reported through toasts, and a previously dismissed
-   * update is allowed to reappear.
+   * network failures are reported through toasts, and an already-discovered
+   * update opens the modal directly without re-fetching.
    */
   const checkNow = useCallback(() => {
     if (busy.current) return;
-    // A card is already on screen, or an install is in flight.
-    if (update !== null || phase === "downloading" || phase === "installing") return;
+    if (phase === "downloading" || phase === "installing") return;
+    if (update !== null) {
+      setPromptOpen(true);
+      return;
+    }
 
     busy.current = true;
     setChecking(true);
@@ -196,8 +207,7 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
           return;
         }
 
-        dismissed.current = false;
-        adopt(found);
+        adopt(found, true);
       } catch {
         notify("檢查更新失敗，請稍後再試", "error");
       } finally {
@@ -209,12 +219,14 @@ export function useUpdater(notify: UpdateNotice): UpdaterApi {
 
   return {
     update,
+    promptOpen,
     phase,
     downloaded,
     total,
     error,
     currentVersion,
     checking,
+    openPrompt,
     install,
     dismiss,
     checkNow,
